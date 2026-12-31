@@ -76,12 +76,12 @@ Machine: macOS, Apple M4, 24 GB RAM. Keep loaded models ≈ 15 GB or less.
   - *Done 2026-12-31: template builds and tests pass on JDK 26 with Kotlin 2.1.10 unchanged. Example agent ran on `qwen3:8b` via `embabel-agent-starter-ollama` (2 LLM calls, 4.7 s total). Package renamed to `com.orderassistant`.*
 - [x] **P0.6** `docker-compose.yml` with Postgres + pgvector (and Langfuse optional). `.env.example` listing every needed variable.
   - *Done: `pgvector/pgvector:pg17` on host port 5434 (pgvector 0.8.7 verified). Langfuse left out for now (v3 needs ClickHouse/Redis/S3); revisit at P9.3.*
-- [ ] **P0.7** Meta setup: developer app, WhatsApp product, **test number**, permanent system-user token, webhook verify token. Write the steps in `docs/META_SETUP.md`. Don't register any real seller number yet.
+- [ ] ~~**P0.7** Meta setup: developer app, WhatsApp product, **test number**, permanent system-user token, webhook verify token. Write the steps in `docs/META_SETUP.md`. Don't register any real seller number yet.~~ *Deferred 2026-12-31 by the human (Meta account restrictions) → moved to **P2.0**. Steps are written in `docs/META_SETUP.md`.*
   - *Steps written in `docs/META_SETUP.md`; waiting on the human to do them.*
 - [x] **P0.8** Add `CLAUDE.md` (or `AGENTS.md`) pointing to this plan, the Embabel skill, coding conventions and the run/test commands.
 - [ ] **P0.9** Start voice-note collection early (human): consent wording from `eval/README.md` (draft it now), target ≥ 50 voice + ≥ 50 text orders by the end of Phase 1. P1.8 depends on it.
   - *Draft consent wording + format in `eval/README.md`; Twi translation and collection are the human's.*
-- [ ] 🚦 **Gate 0:** human confirms the environment works end to end (template agent runs on Ollama; test number can send a hello-world message).
+- [x] 🚦 **Gate 0:** human confirms the environment works end to end (template agent runs on Ollama; ~~test number can send a hello-world message~~). *Human decision 2026-12-31: pass on the Ollama check alone; Meta deferred to P2.0 / Gate 2.*
 
 ---
 
@@ -104,6 +104,7 @@ Machine: macOS, Apple M4, 24 GB RAM. Keep loaded models ≈ 15 GB or less.
 
 ## Phase 2 — Core backend skeleton
 
+- [ ] **P2.0** (moved from P0.7) Meta setup per `docs/META_SETUP.md`: developer app, test number, permanent token, app secret; `hello_world` received on the human's phone. Needed only for Gate 2; P2.1–P2.7 can be built and tested against recorded webhook fixtures first.
 - [ ] **P2.1** Domain model + Flyway migrations: `Business`, `Customer` (keyed by WhatsApp business-scoped user ID, phone optional), `Product`, `Variant` (size/colour, stock), `Order`, `OrderItem`, `Payment`, `MessageLog`, `AudioAsset`.
 - [ ] **P2.2** `/webhooks/whatsapp`: GET verification handshake plus POST handler. Return 200 fast and hand off to an async queue (in-process first, outbox table).
 - [ ] **P2.3** Verify the webhook signature (`X-Hub-Signature-256`). Reject on mismatch. Tests.
@@ -216,4 +217,5 @@ Machine: macOS, Apple M4, 24 GB RAM. Keep loaded models ≈ 15 GB or less.
 | 2026-12-31 | Base package `com.orderassistant`, artifact `whatsapp-order-assistant` | Replace template placeholders before real code lands |
 | 2026-12-31 | Listener default: Ollama chat completions with `input_audio` + instructions, not `/v1/audio/transcriptions` | Smoke test: the transcription endpoint ignored hints and misheard place names; chat with instructions got them right at the same latency |
 | 2026-12-31 | Always send `num_ctx` (default 8192, configurable) on every Ollama request | Without it gemma4 (MLX runner) reserves 131k context and evicts qwen3, costing 3–5 s per swap |
+| 2026-12-31 | Defer Meta setup (P0.7 → P2.0); Gate 0 passed on the Ollama check alone | Human hit Meta account restrictions; Phase 1 doesn't use WhatsApp, and Phase 2 can be built against recorded webhook fixtures until Gate 2 |
 | | | |
