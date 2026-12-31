@@ -16,9 +16,13 @@ read through `gh api`. Resolve an item by reading the cited code or by a small s
    README says `com.embabel.agent:embabel-agent-starter-chat-store`. Use the starter for auto-configuration.
 4. **Method name conflict.** The chat-store README uses `conversationFactoryProvider.get(STORED)`. At agent 1.5.6 the
    interface method is `getFactory(...)` *(source)*.
-5. **`findSession` is keyed by agent-process id** *(source)*, not by the conversationId you pass. The session registry,
+5. **Resolved for this repo (2026-12-31):** we don't use `AgentProcessChatbot`/`findSession`. `AgentRunner` creates one
+   process per message with `AgentPlatform.createAgentProcess(UtilityInvocation.on(platform).createPlatformAgent(), ...)`,
+   binds the conversation under `"conversation"` (as the chatbot does), adds a `Turn`, then the trigger object.
+   Original note: **`findSession` is keyed by agent-process id** *(source)*, not by the conversationId you pass. The session registry,
    reuse versus re-create per message, and eviction (`process-repository.window-size` = 1000) are your design. Not documented.
-6. **`contextId` semantics are vague.** The docs say blackboard changes "can be persisted back to the context". They do
+6. **Avoided (2026-12-31):** no `contextId` is passed; business context is loaded per message. Original note:
+   **`contextId` semantics are vague.** The docs say blackboard changes "can be persisted back to the context". They do
    not say when, what, or which backing store. With `contextId = businessId`, objects added during one customer's
    session could reach other customers' sessions. Verify in `AgentPlatform` context storage before adding anything
    customer-specific, or load business context explicitly instead.
@@ -63,6 +67,11 @@ read through `gh api`. Resolve an item by reading the cited code or by a small s
     (`AgentImage`) and documents (`AgentDocument`) are.
 
 ## Actions / planning
+
+- **Verified (2026-12-31, AbstractAgentProcess/UtilityPlanner source + tests):** `trigger = X::class` means "X is the
+  blackboard's last entry". A Unit-returning action adds nothing, so make chat actions return an object nobody is
+  triggered by (we return `TurnHandled`); the utility planner then finds 0 available actions and the process stops.
+  `@Cost` methods with nullable blackboard params work; the planner logs `N/M known actions available` with net values.
 
 20. **@Cost range conflict.** The annotations doc says `@Cost` returns 0.0..1.0 and shows `@Cost(name = ...)`. The chatbots
     doc example returns 100/10 and omits `name` (linking by method name). Use 0..1 and set `name`.

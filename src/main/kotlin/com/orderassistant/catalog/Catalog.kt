@@ -10,7 +10,10 @@ data class Product(
     val aliases: List<String> = emptyList(),
     val variants: List<String> = emptyList(),
     val sizes: List<String> = emptyList(),
-    /** Price comes from here (later: the database). Never from the LLM. */
+    /**
+     * Not used for pricing. In eval/catalog.json it is in GHS (major units); catalogs built from the database
+     * carry minor units. The app prices orders from the database only (shop.Pricing), never from here.
+     */
     val price: Long,
 )
 

@@ -34,7 +34,7 @@ docker compose up -d                     # Postgres + pgvector on localhost:5434
 ./scripts/run-app.sh                     # web app on :8081 (needs docker compose up); builds if stale, loads .env
 ```
 
-Spring Boot does not read `.env` itself: `scripts/run-app.sh` sources it, or export the variables. The app needs `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` to accept webhooks (it warns at startup if they're missing). `WHATSAPP_ECHO_ENABLED=true` turns on the Gate 2 echo reply.
+Spring Boot does not read `.env` itself: `scripts/run-app.sh` sources it, or export the variables. The app needs `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` to accept webhooks (it warns at startup if they're missing). `WHATSAPP_ECHO_ENABLED=true` turns on the Gate 2 echo reply; `AGENT_ENABLED=true` replies with the Embabel agent instead (Phase 3), and `DEV_SEED_CATALOG=eval/catalog.json` fills the dev shop with sample products.
 
 Code that needs the database must be `@Profile("!eval")`: the eval profile runs without a database.
 
@@ -47,4 +47,5 @@ Local ports: app 8081, Postgres 5434 (8080 and 5433 are used by another project 
 - Model names and thresholds come from config (`application.yml` / env vars), never hard-coded.
 - Use the `-8k` Ollama aliases (`ollama/*.Modelfile`), not the base model names: Embabel doesn't send `num_ctx`, and without it gemma4 evicts qwen3.
 - The LLM reports what the customer *said*; code maps it to catalog values (`CatalogResolver`). Don't ask the LLM to convert sizes or look up facts.
-- Tests: unit-test Embabel actions with `FakeOperationContext` (see the skill's `references/testing.md`); integration tests use recorded webhook fixtures.
+- Agent: routing is decided in `agent/Router.kt` (pure code); actions in `ShopActions` stay thin and return result objects, never Unit. Customer-facing prices, totals and statuses are written in `ReplyComposer`, never by the LLM.
+- Tests: unit-test Embabel actions with `FakeOperationContext` (see the skill's `references/testing.md`); integration tests use recorded webhook fixtures; agent flows extend `EmbabelMockitoIntegrationTest` (real planner, mocked LLM), see `AgentFlowIntegrationTest`.

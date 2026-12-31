@@ -21,8 +21,15 @@ app:
     max-attempts: 8        # then the event is FAILED and logged at ERROR
     retry-backoff: 5s      # doubles after each failed attempt
     lease: 5m              # how long a worker owns an event before another may take it over
+  agent:
+    enabled: ${AGENT_ENABLED:false}   # true = reply with the Embabel agent (Phase 3); overrides the echo
+    extractor-role: cheapest
+    answer-role: best
+    think-on-retry: true              # thinking off by default; on only to retry an unclear message (P3.7)
+    draft-max-age: 24h
   dev:
     seed-phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
+    seed-catalog: ${DEV_SEED_CATALOG:}   # e.g. eval/catalog.json: fills the dev shop if it has no products
 
 embabel:
   agent:

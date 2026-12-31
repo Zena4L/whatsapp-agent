@@ -22,27 +22,30 @@ enum class IntentType {
 /** One item the customer mentioned. Kept flat: small local models struggle with deep nesting. */
 data class RequestedItem(
     @field:JsonPropertyDescription("Catalog product id, e.g. SNK-AIR. null if it matches no catalog product")
-    val productId: String?,
+    val productId: String? = null,
     @field:JsonPropertyDescription("The customer's own words for the product")
-    val mention: String,
+    val mention: String = "",
     @field:JsonPropertyDescription("Colour or variant, using the catalog's spelling. null if not said")
-    val variant: String?,
+    val variant: String? = null,
     @field:JsonPropertyDescription("Size exactly as the customer said it, e.g. large, forty two, 12 inch. null if not said")
-    val size: String?,
+    val size: String? = null,
     @field:JsonPropertyDescription("How many of this exact item (this colour and size). 1 if the customer did not say a number")
-    val qty: Int,
+    val qty: Int = 1,
 )
 
-/** Structured understanding of one customer message (text or transcribed voice note). */
+/**
+ * Structured understanding of one customer message (text or transcribed voice note).
+ * Every field has a default, so a model that leaves one out degrades to "ask about it" instead of failing.
+ */
 data class CustomerIntent(
     val intent: IntentType,
-    val items: List<RequestedItem>,
+    val items: List<RequestedItem> = emptyList(),
     @field:JsonPropertyDescription("Delivery place as said, e.g. Madina. null if not said")
-    val deliveryLocation: String?,
+    val deliveryLocation: String? = null,
     @field:JsonPropertyDescription("Delivery day/time as said, e.g. Saturday afternoon. null if not said")
-    val deliveryTime: String?,
+    val deliveryTime: String? = null,
     @field:JsonPropertyDescription("Fields that are unclear or missing and should be asked about, e.g. size of Leather sandals")
-    val unclear: List<String>,
+    val unclear: List<String> = emptyList(),
     @field:JsonPropertyDescription("How sure you are that this is exactly what the customer meant, 0.0 to 1.0")
-    val selfRatedConfidence: Double,
+    val selfRatedConfidence: Double = 0.5,
 )

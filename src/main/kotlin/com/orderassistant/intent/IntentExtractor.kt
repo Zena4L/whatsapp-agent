@@ -2,6 +2,7 @@ package com.orderassistant.intent
 
 import com.embabel.agent.api.common.Ai
 import com.embabel.common.ai.model.LlmOptions
+import com.embabel.common.ai.model.Thinking
 import com.orderassistant.catalog.Catalog
 
 /**
@@ -9,14 +10,29 @@ import com.orderassistant.catalog.Catalog
  * Temperature 0; thinking left unset, which Embabel sends to Ollama as think=false.
  * The catalog is given without prices: the LLM never decides prices.
  */
-class IntentExtractor(private val model: String) {
+class IntentExtractor(private val llm: LlmOptions) {
 
-    fun extract(message: String, catalog: Catalog, ai: Ai): CustomerIntent =
-        ai.withLlm(LlmOptions.withModel(model).withTemperature(0.0))
-            .createObject(prompt(message, catalog), CustomerIntent::class.java)
+    /** By model name (the eval harness compares models). The app uses a role: `IntentExtractor(LlmOptions.withLlmForRole("cheapest"))`. */
+    constructor(model: String) : this(LlmOptions.withModel(model))
+
+    /**
+     * @param conversationContext what the customer is in the middle of (order so far, the question we asked), if anything
+     * @param thinkingBudget turn on model thinking with this token budget; only for a retry on an unclear message (P3.7)
+     */
+    fun extract(
+        message: String,
+        catalog: Catalog,
+        ai: Ai,
+        conversationContext: String? = null,
+        thinkingBudget: Int? = null,
+    ): CustomerIntent {
+        var options = llm.withTemperature(0.0)
+        if (thinkingBudget != null) options = options.withThinking(Thinking.withTokenBudget(thinkingBudget))
+        return ai.withLlm(options).createObject(prompt(message, catalog, conversationContext), CustomerIntent::class.java)
+    }
 
     companion object {
-        fun prompt(message: String, catalog: Catalog): String = """
+        fun prompt(message: String, catalog: Catalog, conversationContext: String? = null): String = """
             You read WhatsApp messages sent to a small shop in Ghana and extract what the customer wants.
             Customers mix English, Twi and Ghanaian Pidgin, and voice notes are transcribed automatically,
             so expect misspellings of product and place names.
@@ -27,6 +43,11 @@ class IntentExtractor(private val model: String) {
             Delivery areas: ${catalog.deliveryAreas.joinToString(", ")}
 
             Rules:
+            - intent: PLACE_ORDER only if the customer says they want to buy ("I want", "I'll take", "send me",
+              "me pɛ", a quantity to buy). Asking about price, colours, sizes, stock or delivery without saying
+              they want it is ASK_QUESTION, even if they name a product and colour.
+              Adding to, removing from or changing an order they already placed is CHANGE_ORDER.
+              Asking where their order is, when it will arrive, or whether payment was received is ORDER_STATUS.
             - Map each product the customer mentions to a catalog id. Use null only if nothing in the catalog fits.
             - variant: use the catalog's spelling of the colour.
             - size: copy the customer's own words for the size (e.g. "large", "forty two", "12 inch"). Do not convert it.
@@ -36,11 +57,18 @@ class IntentExtractor(private val model: String) {
               text "null") and list it in unclear.
             - Do not work out prices or totals.
             - selfRatedConfidence: below 0.5 if the message is garbled or you had to guess.
+            ${contextBlock(conversationContext)}
 
             Customer message:
             ""${'"'}
             $message
             ""${'"'}
         """.trimIndent()
+
+        private fun contextBlock(conversationContext: String?): String =
+            if (conversationContext.isNullOrBlank()) ""
+            else ("\nConversation so far (the customer may be answering our question or changing this order;\n" +
+                "return the complete, updated order, keeping what they did not change):\n" + conversationContext)
+                .replace("\n", "\n            ")
     }
 }

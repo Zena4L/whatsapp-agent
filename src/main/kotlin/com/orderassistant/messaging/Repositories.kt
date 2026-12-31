@@ -6,7 +6,9 @@ import com.orderassistant.domain.Direction
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Repository
+import java.sql.Timestamp
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 
 @Repository
@@ -65,16 +67,17 @@ class MessageLogRepository(private val jdbc: JdbcClient) {
      */
     fun recordInbound(
         businessId: UUID, customerId: UUID, waMessageId: String, modality: String,
-        text: String?, replyTo: String?, payloadJson: String?,
+        text: String?, replyTo: String?, payloadJson: String?, sentAt: Instant = Instant.now(),
     ): LoggedMessage {
         jdbc.sql(
             """
-            INSERT INTO message_log (id, business_id, customer_id, direction, wa_message_id, modality, text, reply_to_wa_message_id, payload)
-            VALUES (:id, :b, :c, 'IN', :w, :m, :t, :r, CAST(:p AS jsonb))
+            INSERT INTO message_log (id, business_id, customer_id, direction, wa_message_id, modality, text, reply_to_wa_message_id, payload, sent_at)
+            VALUES (:id, :b, :c, 'IN', :w, :m, :t, :r, CAST(:p AS jsonb), :sent)
             ON CONFLICT (wa_message_id) WHERE direction = 'IN' DO NOTHING
             """.trimIndent(),
         ).param("id", UUID.randomUUID()).param("b", businessId).param("c", customerId).param("w", waMessageId)
-            .param("m", modality).param("t", text).param("r", replyTo).param("p", payloadJson).update()
+            .param("m", modality).param("t", text).param("r", replyTo).param("p", payloadJson)
+            .param("sent", Timestamp.from(sentAt)).update()
         return jdbc.sql(
             "SELECT id, handled_at IS NOT NULL AS handled FROM message_log WHERE direction = 'IN' AND wa_message_id = :w AND business_id = :b",
         ).param("w", waMessageId).param("b", businessId)
@@ -103,13 +106,22 @@ class MessageLogRepository(private val jdbc: JdbcClient) {
         jdbc.sql("UPDATE message_log SET handled_at = now(), claimed_until = NULL WHERE id = :id").param("id", id).update()
     }
 
-    fun recordOutbound(businessId: UUID, customerId: UUID?, waMessageId: String?, modality: String, text: String?, replyTo: String?) {
+    fun recordOutbound(
+        businessId: UUID, customerId: UUID?, waMessageId: String?, modality: String, text: String?, replyTo: String?,
+        productId: UUID? = null, orderId: UUID? = null,
+    ) {
         jdbc.sql(
             """
-            INSERT INTO message_log (id, business_id, customer_id, direction, wa_message_id, modality, text, reply_to_wa_message_id)
-            VALUES (:id, :b, :c, :d, :w, :m, :t, :r)
+            INSERT INTO message_log (id, business_id, customer_id, direction, wa_message_id, modality, text, reply_to_wa_message_id, product_id, order_id)
+            VALUES (:id, :b, :c, :d, :w, :m, :t, :r, :p, :o)
             """.trimIndent(),
         ).param("id", UUID.randomUUID()).param("b", businessId).param("c", customerId).param("d", Direction.OUT.name)
-            .param("w", waMessageId).param("m", modality).param("t", text).param("r", replyTo).update()
+            .param("w", waMessageId).param("m", modality).param("t", text).param("r", replyTo)
+            .param("p", productId).param("o", orderId).update()
     }
+
+    /** P3.5: the product one of our own messages was about, looked up by its wamid ("this one" replies). */
+    fun productOfOutbound(businessId: UUID, waMessageId: String): UUID? =
+        jdbc.sql("SELECT product_id FROM message_log WHERE business_id = :b AND direction = 'OUT' AND wa_message_id = :w AND product_id IS NOT NULL")
+            .param("b", businessId).param("w", waMessageId).query(UUID::class.java).optional().orElse(null)
 }

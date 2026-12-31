@@ -23,13 +23,23 @@ class CatalogResolver {
         val size = clean(item.size)
         return item.copy(
             productId = productId,
-            variant = if (product != null && variant != null) resolveVariant(variant, product) else variant,
+            variant = when {
+                product != null && variant != null -> resolveVariant(variant, product)
+                product != null -> colourInWords(item.mention, product)   // "the blue one", "black sneakers"
+                else -> variant
+            },
             size = if (product != null && size != null) resolveSize(size, product) else size,
         )
     }
 
     internal fun resolveVariant(said: String, product: Product): String =
         product.variants.firstOrNull { it.equals(said.trim(), ignoreCase = true) } ?: said
+
+    /** The one catalog colour named as a whole word in the customer's words for the item, if exactly one is. */
+    internal fun colourInWords(words: String?, product: Product): String? {
+        val text = words?.lowercase() ?: return null
+        return product.variants.filter { Regex("\\b${Regex.escape(it.lowercase())}\\b").containsMatchIn(text) }.singleOrNull()
+    }
 
     internal fun resolveSize(said: String, product: Product): String {
         val key = sizeKey(said)

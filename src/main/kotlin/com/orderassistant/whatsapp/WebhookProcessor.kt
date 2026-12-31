@@ -66,7 +66,7 @@ class WebhookProcessor(
             val c = customers.upsert(business.id, message.customerUserId, message.customerPhone, message.customerName)
             c to messages.recordInbound(
                 business.id, c.id, message.waMessageId, message.modality.name, message.text,
-                message.replyToWaMessageId, mapper.writeValueAsString(message),
+                message.replyToWaMessageId, mapper.writeValueAsString(message), message.timestamp,
             )
         }!!
         if (logged.handled) {

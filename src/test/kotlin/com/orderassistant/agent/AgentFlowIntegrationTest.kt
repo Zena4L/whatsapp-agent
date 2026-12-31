@@ -1,0 +1,315 @@
+package com.orderassistant.agent
+
+import com.embabel.agent.test.integration.EmbabelMockitoIntegrationTest
+import com.orderassistant.intent.CustomerIntent
+import com.orderassistant.intent.IntentType
+import com.orderassistant.intent.RequestedItem
+import com.orderassistant.messaging.BusinessRepository
+import com.orderassistant.shop.ShopRepository
+import com.orderassistant.catalog.Catalog
+import com.orderassistant.whatsapp.FakeGraphApi
+import com.orderassistant.whatsapp.SignatureVerifier
+import com.orderassistant.whatsapp.WebhookProcessor
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.mockito.Mockito.clearInvocations
+import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.http.MediaType
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
+import org.testcontainers.utility.DockerImageName
+import java.nio.file.Path
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * P3.8 / Gate 3 flow on fixtures: webhook -> Embabel agent (real platform and utility planner, mocked LLM)
+ * -> WhatsApp replies (fake Graph API) and orders in Postgres. The sample shop is eval/catalog.json:
+ * Air sneakers GHS 350, Maxi dress GHS 260, delivery GHS 25 to every area, 5 of each variant.
+ */
+@AutoConfigureMockMvc
+@Testcontainers
+class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
+
+    companion object {
+        const val SECRET = "test-app-secret"
+
+        @Container
+        @ServiceConnection
+        @JvmStatic
+        val postgres = PostgreSQLContainer(DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres"))
+
+        @JvmStatic
+        val graph = FakeGraphApi()
+
+        @DynamicPropertySource
+        @JvmStatic
+        fun props(registry: DynamicPropertyRegistry) {
+            registry.add("app.whatsapp.app-secret") { SECRET }
+            registry.add("app.whatsapp.verify-token") { "verify" }
+            registry.add("app.whatsapp.access-token") { "TEST_TOKEN" }
+            registry.add("app.whatsapp.graph-base-url") { graph.baseUrl }
+            registry.add("app.whatsapp.graph-api-version") { "vTEST" }
+            registry.add("app.whatsapp.initial-backoff") { "1ms" }
+            registry.add("app.agent.enabled") { "true" }
+            registry.add("app.agent.think-on-retry") { "false" }   // the fake prompt layer has no thinking support
+            registry.add("app.dev.seed-phone-number-id") { "PHONE_NUMBER_ID" }
+            registry.add("app.webhooks.poll-interval") { "1h" }
+        }
+
+        @AfterAll @JvmStatic fun stopGraph() = graph.close()
+    }
+
+    @Autowired lateinit var mvc: MockMvc
+    @Autowired lateinit var jdbc: JdbcClient
+    @Autowired lateinit var processor: WebhookProcessor
+    @Autowired lateinit var businesses: BusinessRepository
+    @Autowired lateinit var shops: ShopRepository
+
+    private val signer = SignatureVerifier(SECRET)
+    private val seq = AtomicInteger()
+
+    @BeforeEach
+    fun reset() {
+        jdbc.sql(
+            "TRUNCATE handoff, conversation_state, audio_asset, message_log, webhook_event, order_item, payment, customer_order, variant, product, delivery_zone, customer CASCADE",
+        ).update()
+        val business = businesses.ensure("Ama's Closet", "PHONE_NUMBER_ID")
+        jdbc.sql("UPDATE business SET name = 'Ama''s Closet' WHERE id = :b").param("b", business.id).update()
+        shops.seedIfEmpty(business.id, Catalog.load(Path.of("eval/catalog.json")), 5, 2500, "Sample shop", "Pay by mobile money")
+        graph.requests.clear()
+        graph.default = { FakeGraphApi.Response(200, """{"messages":[{"id":"wamid.OUT${seq.incrementAndGet()}"}]}""") }
+        clearInvocations(llmOperations)
+    }
+
+    // --- helpers -------------------------------------------------------------------------------------------
+
+    private fun send(messageJson: String) {
+        val body = """
+            {"object":"whatsapp_business_account","entry":[{"id":"WABA","changes":[{"field":"messages","value":{
+              "messaging_product":"whatsapp",
+              "metadata":{"display_phone_number":"15550001111","phone_number_id":"PHONE_NUMBER_ID"},
+              "contacts":[{"profile":{"name":"Kofi"},"wa_id":"233200000001"}],
+              "messages":[$messageJson]}}]}]}
+        """.trimIndent().toByteArray()
+        mvc.perform(
+            post("/webhooks/whatsapp").contentType(MediaType.APPLICATION_JSON).content(body)
+                .header(SignatureVerifier.HEADER, "sha256=" + signer.sign(body)),
+        ).andExpect(status().isOk)
+        while (processor.processNext()) { }
+    }
+
+    private fun header(type: String) =
+        """"from":"233200000001","id":"wamid.IN${seq.incrementAndGet()}","timestamp":"${1798675200 + seq.get()}","type":"$type""""
+
+    private fun text(body: String) = send("""{${header("text")},"text":{"body":${q(body)}}}""")
+    private fun textReplyingTo(body: String, context: String) =
+        send("""{${header("text")},"context":$context,"text":{"body":${q(body)}}}""")
+    private fun tapButton(id: String) = send("""{${header("interactive")},"interactive":{"type":"button_reply","button_reply":{"id":${q(id)},"title":"x"}}}""")
+    private fun pickRow(id: String, title: String) =
+        send("""{${header("interactive")},"interactive":{"type":"list_reply","list_reply":{"id":${q(id)},"title":${q(title)}}}}""")
+
+    private fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+    private fun replies() = graph.requests.filter { it.path.endsWith("/messages") }
+    private fun lastReply() = replies().last().body
+    private fun count(sql: String): Int = jdbc.sql(sql).query(Int::class.java).single()
+
+    private fun extractorReturns(intent: CustomerIntent) =
+        whenCreateObject({ it.contains("extract what the customer wants") }, CustomerIntent::class.java).thenReturn(intent)
+
+    private fun orderButtonId(kind: String): String =
+        Regex("\"id\":\"($kind:[0-9a-f-]{36})\"").find(lastReply())!!.groupValues[1]
+
+    // --- tests ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `typed order goes request - confirmation buttons - confirmed order in the DB (Gate 3 flow)`() {
+        extractorReturns(
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "forty two", 2)), "madina", "Saturday", emptyList(), 0.9),
+        )
+        text("pls 2 black sneakers size forty two, deliver to madina on saturday")
+
+        // Proposal: prices from the DB (2 x 350 + 25 delivery), with Yes/Change buttons.
+        val proposal = lastReply()
+        assertTrue(proposal.contains("\"type\":\"button\""), proposal)
+        assertTrue(proposal.contains("2 × Air sneakers (black, size 42) — GHS 700"), proposal)
+        assertTrue(proposal.contains("Delivery to Madina (Saturday): GHS 25"), proposal)
+        assertTrue(proposal.contains("Total: GHS 725"), proposal)
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE status = 'PENDING_CONFIRMATION' AND total_minor = 72500"))
+        assertEquals(0, count("SELECT coalesce(sum(reserved), 0) FROM variant"), "nothing reserved before confirmation")
+
+        tapButton(orderButtonId("confirm"))
+
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE status = 'CONFIRMED' AND total_minor = 72500"))
+        assertEquals(2, count("SELECT reserved FROM variant v JOIN product p ON p.id = v.product_id WHERE p.code = 'SNK-AIR' AND v.colour = 'black' AND v.size = '42'"))
+        assertTrue(lastReply().contains("Your order is confirmed"), lastReply())
+        assertEquals(2, replies().size, "one reply per message")
+
+        // Tapping confirm again (or a webhook retry) reserves nothing more.
+        tapButton(orderButtonIdFromDb())
+        assertEquals(2, count("SELECT sum(reserved) FROM variant"))
+        assertTrue(lastReply().contains("already confirmed"))
+    }
+
+    private fun orderButtonIdFromDb() = "confirm:" + jdbc.sql("SELECT id FROM customer_order").query(UUID::class.java).single()
+
+    @Test
+    fun `clarification asks exactly one question at a time, and list taps and short answers need no LLM`() {
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("DRS-MAXI", "maxi dress", null, null, 1)), null, null, listOf("colour", "size"), 0.9))
+        text("I want the maxi dress")
+
+        // Asks the colour only: one list of the dress colours.
+        assertEquals(1, replies().size)
+        var reply = lastReply()
+        assertTrue(reply.contains("\"type\":\"list\""), reply)
+        assertTrue(reply.contains("Which colour of the Maxi dress?"), reply)
+        assertFalse(reply.contains("size", ignoreCase = true) && reply.contains("Which size"), reply)
+        assertTrue(reply.contains("pick:COLOUR:0:red"), reply)
+
+        clearInvocations(llmOperations)
+        pickRow("pick:COLOUR:0:red", "red")
+        reply = lastReply()
+        assertTrue(reply.contains("Which size of the Maxi dress?"), reply)
+
+        text("medium")   // typed answer to the size question, read without the LLM
+        reply = lastReply()
+        assertTrue(reply.contains("Where should we deliver to?"), reply)
+        assertTrue(reply.contains("Delivery GHS 25"), reply)
+
+        text("East Legon")
+        reply = lastReply()
+        assertTrue(reply.contains("1 × Maxi dress (red, size M) — GHS 260"), reply)
+        assertTrue(reply.contains("Total: GHS 285"), reply)
+        verifyNoInteractions(llmOperations)
+        assertEquals(4, replies().size, "colour, size, place, proposal")
+    }
+
+    @Test
+    fun `typing yes after a proposal confirms it`() {
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("BAG-TOTE", "bag", "brown", null, 1)), "Osu", null, emptyList(), 0.9))
+        text("1 brown tote bag to Osu")
+        assertTrue(lastReply().contains("Shall I confirm it?"))
+        text("Yes")
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE status = 'CONFIRMED'"))
+    }
+
+    @Test
+    fun `sold-out choice offers what is in stock`() {
+        jdbc.sql("UPDATE variant SET stock = 0 WHERE colour = 'black' AND size = '42'").update()
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "42", 1)), "Madina", null, emptyList(), 0.9))
+        text("black sneakers 42 to madina")
+        val reply = lastReply()
+        assertTrue(reply.contains("sold out"), reply)
+        assertTrue(reply.contains("pick:SIZE:0:43"), reply)
+        assertFalse(reply.contains("pick:SIZE:0:42"), reply)
+        assertEquals(0, count("SELECT count(*) FROM customer_order"))
+    }
+
+    @Test
+    fun `prices never come from the LLM - an answer with an invented price is replaced by database facts`() {
+        extractorReturns(CustomerIntent(IntentType.ASK_QUESTION, listOf(RequestedItem("SNK-AIR", "sneakers")), null, null, emptyList(), 0.9))
+        whenGenerateText({ it.contains("Answer the customer's") }).thenReturn("The sneakers are GHS 299 today only!")
+        text("how much are the sneakers?")
+        val reply = lastReply()
+        assertFalse(reply.contains("299"), reply)
+        assertTrue(reply.contains("Air sneakers: GHS 350"), reply)
+    }
+
+    @Test
+    fun `an answer that uses only database amounts is sent as written`() {
+        extractorReturns(CustomerIntent(IntentType.ASK_QUESTION, listOf(RequestedItem("SNK-AIR", "sneakers")), null, null, emptyList(), 0.9))
+        whenGenerateText({ it.contains("Answer the customer's") && it.contains("Air sneakers: GHS 350") })
+            .thenReturn("Yes, the Air sneakers are GHS 350 and come in black, white and red.")
+        text("do you have sneakers?")
+        assertTrue(lastReply().contains("Yes, the Air sneakers are GHS 350"))
+    }
+
+    @Test
+    fun `off-topic requests are redirected to the shop without calling the LLM`() {
+        text("write me a poem about the sea")
+        assertTrue(lastReply().contains("I can only help with Ama's Closet"), lastReply())
+        verifyNoInteractions(llmOperations)
+    }
+
+    @Test
+    fun `asking for a person hands off to the seller`() {
+        text("I want to talk to the seller please")
+        assertTrue(lastReply().contains("I've passed your message to Ama's Closet"))
+        assertEquals(1, count("SELECT count(*) FROM handoff WHERE resolved_at IS NULL"))
+        verifyNoInteractions(llmOperations)
+    }
+
+    @Test
+    fun `order status comes from the database`() {
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("BAG-TOTE", "bag", "cream", null, 1)), "Tema", null, emptyList(), 0.9))
+        text("cream tote to tema")
+        tapButton(orderButtonId("confirm"))
+        extractorReturns(CustomerIntent(IntentType.ORDER_STATUS))
+        text("where is my order?")
+        assertTrue(lastReply().contains("confirmed, waiting for payment"), lastReply())
+    }
+
+    @Test
+    fun `change button lets the customer edit the proposal, which replaces the old one`() {
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("TSH-PLN", "tee", "white", "M", 2)), "Osu", null, emptyList(), 0.9))
+        text("2 white tees M to Osu")
+        tapButton(orderButtonId("change"))
+        assertTrue(lastReply().contains("What would you like to change?"))
+
+        extractorReturns(CustomerIntent(IntentType.CHANGE_ORDER, listOf(RequestedItem("TSH-PLN", "tee", "black", "M", 2)), null, null, emptyList(), 0.9))
+        text("make them black")
+        assertTrue(lastReply().contains("2 × Plain t-shirt (black, size M)"), lastReply())
+        assertTrue(lastReply().contains("Delivery to Osu"), lastReply())
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE status = 'PENDING_CONFIRMATION'"))
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE status = 'CANCELLED'"))
+    }
+
+    @Test
+    fun `a message the model can't read gets one clarifying question`() {
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, emptyList(), null, null, listOf("everything"), 0.1))
+        text("asdfgh kjl")
+        assertTrue(lastReply().contains("Sorry, I didn't quite get that"), lastReply())
+        assertEquals(1, replies().size)
+    }
+
+    @Test
+    fun `this one - a reply to our message about a product orders that product (P3_5)`() {
+        extractorReturns(CustomerIntent(IntentType.ASK_QUESTION, listOf(RequestedItem("SND-LEA", "sandals")), null, null, emptyList(), 0.9))
+        whenGenerateText({ it.contains("Answer the customer's") }).thenReturn("Yes, the Leather sandals are GHS 180.")
+        text("do you have sandals?")
+        val answerWamid = jdbc.sql("SELECT wa_message_id FROM message_log WHERE direction = 'OUT' AND product_id IS NOT NULL")
+            .query(String::class.java).single()
+
+        // The model can't tell what "this one" is; the reply context can.
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem(null, "this one", "brown", "40", 1)), "Kasoa", null, emptyList(), 0.8))
+        textReplyingTo("I want this one, brown 40, to Kasoa", """{"from":"15550001111","id":"$answerWamid"}""")
+        assertTrue(lastReply().contains("1 × Leather sandals (brown, size 40) — GHS 180"), lastReply())
+        verifyCreateObject({ it.contains("replying about product SND-LEA") && it.contains("I want this one") }, CustomerIntent::class.java)
+    }
+
+    @Test
+    fun `this one - a message sent from a catalog product orders that product (P3_5)`() {
+        jdbc.sql("UPDATE product SET wa_retailer_id = 'RID-TOTE' WHERE code = 'BAG-TOTE'").update()
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem(null, "this", "black", null, 1)), "Osu", null, emptyList(), 0.8))
+        textReplyingTo(
+            "I want this in black, Osu",
+            """{"from":"15550001111","id":"wamid.CATALOG1","referred_product":{"catalog_id":"CAT","product_retailer_id":"RID-TOTE"}}""",
+        )
+        assertTrue(lastReply().contains("1 × Tote bag (black) — GHS"), lastReply())
+    }
+}

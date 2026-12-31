@@ -1,0 +1,183 @@
+package com.orderassistant.agent
+
+import com.orderassistant.domain.OrderStatus
+import com.orderassistant.shop.ConfirmResult
+import com.orderassistant.shop.Money
+import com.orderassistant.shop.OrderLineView
+import com.orderassistant.shop.OrderView
+import com.orderassistant.shop.ShopContext
+import com.orderassistant.shop.ShopProduct
+import com.orderassistant.whatsapp.ListRow
+import com.orderassistant.whatsapp.ListSection
+import com.orderassistant.whatsapp.ReplyButton
+
+/**
+ * Every reply that contains a price, total, stock level or order status is written here, in code, from database
+ * values (hard rule: the LLM never states prices, stock or paid status). WhatsApp limits are applied here too:
+ * 1-3 buttons with titles up to 20 characters, list rows up to 10 with titles up to 24 characters.
+ */
+class ReplyComposer(private val shop: ShopContext) {
+    private val currency = shop.business.currency
+    private fun money(minor: Long) = Money.format(minor, currency)
+
+    fun proposal(order: OrderView): ButtonsReply = ButtonsReply(
+        buildString {
+            appendLine("Here is your order:")
+            order.lines.forEach { appendLine("• ${line(it)} — ${money(it.unitPriceMinor * it.qty)}") }
+            appendLine("Delivery to ${order.deliveryLocation}${order.deliveryTimeText?.let { " ($it)" } ?: ""}: ${money(order.deliveryFeeMinor)}")
+            appendLine("Total: ${money(order.totalMinor)}")
+            append("Shall I confirm it?")
+        },
+        listOf(
+            ReplyButton(ButtonPress.id(ButtonPress.Kind.CONFIRM, order.id), "Yes, confirm"),
+            ReplyButton(ButtonPress.id(ButtonPress.Kind.CHANGE, order.id), "Change something"),
+        ),
+        ReplyTopic(orderId = order.id),
+    )
+
+    fun confirmResult(result: ConfirmResult): TextReply = when (result) {
+        is ConfirmResult.Confirmed -> TextReply(
+            "Your order is confirmed ✅ Total: ${money(result.order.totalMinor)}. ${shop.business.name} will send you payment details shortly. Thank you!",
+            ReplyTopic(orderId = result.order.id),
+        )
+        is ConfirmResult.AlreadyConfirmed -> TextReply(
+            "This order is already confirmed (total ${money(result.order.totalMinor)}).", ReplyTopic(orderId = result.order.id),
+        )
+        is ConfirmResult.OutOfStock -> TextReply(
+            "Sorry, ${result.unavailable.joinToString(" and ") { line(it) }} just sold out, so I couldn't confirm. " +
+                "Would you like a different colour or size?",
+            ReplyTopic(orderId = result.order.id),
+        )
+        is ConfirmResult.NotPending -> TextReply("That order was replaced by a newer one. Please confirm the latest order I sent.")
+        ConfirmResult.NotFound -> TextReply("I couldn't find that order. What would you like to order?")
+    }
+
+    fun askWhatToChange(order: OrderView?): TextReply = TextReply(
+        "Sure. What would you like to change? You can change the item, colour, size, quantity or delivery place.",
+        ReplyTopic(orderId = order?.id),
+    )
+
+    /** Asks about exactly one missing thing (P3.4 clarify), with tap-to-choose options where there are any. */
+    fun clarify(missing: Missing): AssistantMessageWithAsked = when (missing) {
+        Missing.Unclear -> AssistantMessageWithAsked(
+            TextReply("Sorry, I didn't quite get that. Which item would you like, and in what colour and size?"), null,
+        )
+        is Missing.Product -> {
+            val intro = missing.mention?.let { "We don't have \"$it\". " } ?: ""
+            AssistantMessageWithAsked(
+                list("${intro}Which item would you like?", "Choose item", shop.products.map { p ->
+                    ListRow(ListPick.id(Field.PRODUCT, missing.itemIndex, p.code), p.name, money(p.priceMinor))
+                }),
+                Asked(Field.PRODUCT, missing.itemIndex),
+            )
+        }
+        is Missing.Colour -> {
+            val p = shop.product(missing.productCode)!!
+            val inStock = p.colours.filter { c -> p.variants.any { it.colour == c && it.available > 0 } }
+            AssistantMessageWithAsked(
+                list("Which colour of the ${p.name}?", "Choose colour", inStock.map { ListRow(ListPick.id(Field.COLOUR, missing.itemIndex, it), it) }, p),
+                Asked(Field.COLOUR, missing.itemIndex),
+            )
+        }
+        is Missing.Size -> {
+            val p = shop.product(missing.productCode)!!
+            val inStock = p.sizes.filter { s -> p.variants.any { it.size == s && it.available > 0 } }
+            AssistantMessageWithAsked(
+                list("Which size of the ${p.name}?", "Choose size", inStock.map { ListRow(ListPick.id(Field.SIZE, missing.itemIndex, it), it) }, p),
+                Asked(Field.SIZE, missing.itemIndex),
+            )
+        }
+        is Missing.Stock -> {
+            val p = shop.product(missing.productCode)!!
+            val what = listOfNotNull(missing.colour, missing.size?.let { "size $it" }).joinToString(", ")
+            val head = if (missing.available > 0) "We only have ${missing.available} of the ${p.name} ($what) left."
+                else "Sorry, the ${p.name}${if (what.isNotEmpty()) " ($what)" else ""} is sold out."
+            // Offer the dimension that still has stock: other sizes in this colour, else other colours.
+            val sizes = p.variants.filter { it.colour == missing.colour && it.available > 0 }.mapNotNull { it.size }.distinct()
+            val reply = if (p.sizes.isNotEmpty() && sizes.isNotEmpty()) {
+                AssistantMessageWithAsked(
+                    list("$head Which size instead?", "Choose size", sizes.map { ListRow(ListPick.id(Field.SIZE, missing.itemIndex, it), it) }, p),
+                    Asked(Field.SIZE, missing.itemIndex),
+                )
+            } else {
+                val colours = p.colours.filter { c -> p.variants.any { it.colour == c && it.available > 0 } }
+                if (colours.isNotEmpty()) AssistantMessageWithAsked(
+                    list("$head Which colour instead?", "Choose colour", colours.map { ListRow(ListPick.id(Field.COLOUR, missing.itemIndex, it), it) }, p),
+                    Asked(Field.COLOUR, missing.itemIndex),
+                ) else AssistantMessageWithAsked(TextReply("$head Would you like something else?", ReplyTopic(productId = p.id)), Asked(Field.PRODUCT, missing.itemIndex))
+            }
+            reply
+        }
+        Missing.Location -> AssistantMessageWithAsked(
+            list("Where should we deliver to?", "Choose area", shop.zones.map { z ->
+                ListRow(ListPick.id(Field.LOCATION, 0, z.name), z.name, "Delivery ${money(z.feeMinor)}")
+            }, moreHint = "If your area isn't listed, type it."),
+            Asked(Field.LOCATION),
+        )
+    }
+
+    fun orderStatus(orders: List<OrderView>): TextReply {
+        if (orders.isEmpty()) return TextReply("I can't find any orders from you yet. What would you like to order?")
+        return TextReply(
+            orders.joinToString("\n\n") { o ->
+                "Order from ${o.createdAt.toString().take(10)}: ${o.lines.joinToString(", ") { line(it) }}\n" +
+                    "Total ${money(o.totalMinor)} — ${statusText(o.status)}"
+            },
+            ReplyTopic(orderId = orders.first().id),
+        )
+    }
+
+    fun greet(): TextReply = TextReply(
+        "Hi! I'm the order assistant for ${shop.business.name}. I can help you order, check prices and stock, " +
+            "or check on an order. What would you like?",
+    )
+
+    fun offTopic(): TextReply = TextReply(
+        "Sorry, I can only help with ${shop.business.name}: orders, prices, stock and delivery. What would you like to order?",
+    )
+
+    fun handOff(): TextReply = TextReply("I've passed your message to ${shop.business.name}. They will reply to you here soon.")
+
+    /** Deterministic product facts, used when the LLM's answer fails the output guardrail. */
+    fun productFacts(product: ShopProduct?): TextReply {
+        if (product == null) {
+            return TextReply(
+                "Here's what we have:\n" + shop.products.joinToString("\n") { "• ${it.name}: ${money(it.priceMinor)}${if (it.available() == 0) " (sold out)" else ""}" },
+            )
+        }
+        val options = listOfNotNull(
+            product.colours.takeIf { it.isNotEmpty() }?.let { "colours: ${it.joinToString(", ")}" },
+            product.sizes.takeIf { it.isNotEmpty() }?.let { "sizes: ${it.joinToString(", ")}" },
+        ).joinToString("; ")
+        val stock = if (product.available() == 0) "Sold out at the moment." else "In stock."
+        return TextReply("${product.name}: ${money(product.priceMinor)}. ${options.ifEmpty { "" }}${if (options.isNotEmpty()) ". " else ""}$stock", ReplyTopic(productId = product.id))
+    }
+
+    private fun line(l: OrderLineView): String =
+        "${l.qty} × ${l.productName}" + listOfNotNull(l.colour, l.size?.let { "size $it" }).joinToString(", ").let { if (it.isEmpty()) "" else " ($it)" }
+
+    private fun statusText(status: OrderStatus) = when (status) {
+        OrderStatus.PENDING_CONFIRMATION -> "waiting for your confirmation"
+        OrderStatus.CONFIRMED -> "confirmed, waiting for payment"
+        OrderStatus.PART_PAID -> "part paid"
+        OrderStatus.PAID -> "paid"
+        OrderStatus.OUT_FOR_DELIVERY -> "out for delivery"
+        OrderStatus.DELIVERED -> "delivered"
+        OrderStatus.CANCELLED -> "cancelled"
+    }
+
+    private fun list(text: String, label: String, rows: List<ListRow>, product: ShopProduct? = null, moreHint: String? = null): AssistantMessageBase {
+        if (rows.isEmpty()) return TextReply(text, ReplyTopic(productId = product?.id))
+        val shown = rows.take(10).map { it.copy(title = it.title.take(24), description = it.description?.take(72)) }
+        val hint = moreHint ?: if (rows.size > 10) "Or type it if you don't see it." else null
+        return ListReply(
+            listOfNotNull(text, hint).joinToString("\n"), label.take(20),
+            listOf(ListSection(label.take(24), shown)), ReplyTopic(productId = product?.id),
+        )
+    }
+}
+
+typealias AssistantMessageBase = com.embabel.chat.AssistantMessage
+
+/** A clarifying reply and the question it asks, saved so the next message can be read as its answer. */
+data class AssistantMessageWithAsked(val reply: AssistantMessageBase, val asked: Asked?)
