@@ -39,7 +39,22 @@ From `github.com/embabel/kotlin-agent-template` `pom.xml`:
 | `embeddinggemma` | pulled |
 | `gemma4:e4b` | pulled (8.1B, nvfp4, 9.4 GB loaded, mlx runner; capabilities: audio, vision, tools, thinking) |
 
-`OLLAMA_KEEP_ALIVE` and `OLLAMA_MAX_LOADED_MODELS` are not set yet (P0.4). With defaults, qwen3:8b and gemma4:e4b evict each other (~5 s cold load).
+### Ollama settings
+
+Set for the Ollama menu-bar app with `launchctl` (**lost on reboot**; re-run after restarting the Mac):
+
+```bash
+launchctl setenv OLLAMA_MAX_LOADED_MODELS 3
+launchctl setenv OLLAMA_KEEP_ALIVE 30m
+```
+
+Then fully restart Ollama. Quitting from the menu bar may leave the server running; check that `ps -o lstart -p $(pgrep -f "ollama serve")` shows a new start time, or stop the processes in Activity Monitor.
+
+### Keeping both models loaded
+
+The app must send `"options": {"num_ctx": 8192}` on **every** Ollama request. Without it, gemma4:e4b (MLX runner) reserves its full 131k context, and qwen3:8b gets unloaded on each switch (3–5 s reload). With it, both stay loaded (~15 GB) and warm calls take 0.2–0.3 s.
+
+If something loads gemma4 without `num_ctx` first, unload it: `curl localhost:11434/api/generate -d '{"model":"gemma4:e4b","keep_alive":0}'`.
 
 ## Local ports
 
