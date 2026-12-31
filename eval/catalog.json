@@ -1,0 +1,56 @@
+{
+  "_comment": "Synthetic sample shop for the eval harness (P1.2). Replace with a real seller's products when available. Prices are GHS and are never shown to the LLM as something it may decide.",
+  "businessName": "Ama's Closet (sample)",
+  "currency": "GHS",
+  "deliveryAreas": ["Madina", "East Legon", "Kasoa", "Adenta", "Spintex", "Tema", "Achimota", "Lapaz", "Dansoman", "Osu"],
+  "products": [
+    {
+      "id": "SNK-AIR",
+      "name": "Air sneakers",
+      "aliases": ["sneakers", "canvas", "trainers", "shoes"],
+      "variants": ["black", "white", "red"],
+      "sizes": ["38", "39", "40", "41", "42", "43", "44"],
+      "price": 350
+    },
+    {
+      "id": "SND-LEA",
+      "name": "Leather sandals",
+      "aliases": ["sandals", "slippers", "chale wote"],
+      "variants": ["brown", "black"],
+      "sizes": ["37", "38", "39", "40", "41", "42"],
+      "price": 180
+    },
+    {
+      "id": "DRS-MAXI",
+      "name": "Maxi dress",
+      "aliases": ["dress", "long dress", "gown"],
+      "variants": ["red", "blue", "yellow", "black"],
+      "sizes": ["S", "M", "L", "XL"],
+      "price": 260
+    },
+    {
+      "id": "TSH-PLN",
+      "name": "Plain t-shirt",
+      "aliases": ["t-shirt", "tee", "top", "shirt"],
+      "variants": ["white", "black", "grey"],
+      "sizes": ["S", "M", "L", "XL", "XXL"],
+      "price": 90
+    },
+    {
+      "id": "BAG-TOTE",
+      "name": "Tote bag",
+      "aliases": ["bag", "handbag", "tote"],
+      "variants": ["brown", "black", "cream"],
+      "sizes": [],
+      "price": 220
+    },
+    {
+      "id": "WIG-BOB",
+      "name": "Bob wig",
+      "aliases": ["wig", "bob", "hair"],
+      "variants": ["natural black", "brown"],
+      "sizes": ["10 inch", "12 inch", "14 inch"],
+      "price": 450
+    }
+  ]
+}

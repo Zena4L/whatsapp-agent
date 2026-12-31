@@ -1,0 +1,22 @@
+{
+  "id": "v07",
+  "modality": "VOICE_NOTE",
+  "synthetic": true,
+  "tts_voice": "Daniel",
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "ORDER_STATUS",
+    "items": [],
+    "delivery": {
+      "location": null,
+      "time": null
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "id": "t05",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "CHANGE_ORDER",
+    "items": [
+      {
+        "productId": "DRS-MAXI",
+        "variant": "blue",
+        "size": null,
+        "qty": 1
+      }
+    ],
+    "delivery": {
+      "location": null,
+      "time": null
+    }
+  }
+}

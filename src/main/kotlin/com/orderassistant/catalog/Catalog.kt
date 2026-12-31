@@ -1,0 +1,44 @@
+package com.orderassistant.catalog
+
+import tools.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.readValue
+import java.nio.file.Path
+
+data class Product(
+    val id: String,
+    val name: String,
+    val aliases: List<String> = emptyList(),
+    val variants: List<String> = emptyList(),
+    val sizes: List<String> = emptyList(),
+    /** Price comes from here (later: the database). Never from the LLM. */
+    val price: Long,
+)
+
+data class Catalog(
+    val businessName: String,
+    val currency: String,
+    val deliveryAreas: List<String> = emptyList(),
+    val products: List<Product>,
+) {
+    fun product(id: String?): Product? = products.firstOrNull { it.id == id }
+
+    /** Compact text for LLM prompts: ids, names, options. No prices (the LLM never decides them). */
+    fun promptText(): String = products.joinToString("\n") { p ->
+        buildString {
+            append("- ${p.id}: ${p.name}")
+            if (p.aliases.isNotEmpty()) append(" (also called: ${p.aliases.joinToString(", ")})")
+            if (p.variants.isNotEmpty()) append("; colours/variants: ${p.variants.joinToString(", ")}")
+            append(if (p.sizes.isNotEmpty()) "; sizes: ${p.sizes.joinToString(", ")}" else "; no sizes")
+        }
+    }
+
+    /** Short vocabulary hint for the listener: product words and place names. */
+    fun vocabularyHint(): String {
+        val words = products.flatMap { listOf(it.name) + it.aliases + it.variants }.distinct()
+        return "Products: ${words.joinToString(", ")}. Places: ${deliveryAreas.joinToString(", ")}."
+    }
+
+    companion object {
+        fun load(path: Path): Catalog = jacksonObjectMapper().readValue(path.toFile())
+    }
+}

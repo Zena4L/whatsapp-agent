@@ -1,0 +1,28 @@
+{
+  "id": "t01",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "SNK-AIR",
+        "variant": "black",
+        "size": "42",
+        "qty": 2
+      }
+    ],
+    "delivery": {
+      "location": "Madina",
+      "time": "Saturday"
+    }
+  }
+}

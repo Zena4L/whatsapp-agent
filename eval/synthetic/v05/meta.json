@@ -1,0 +1,29 @@
+{
+  "id": "v05",
+  "modality": "VOICE_NOTE",
+  "synthetic": true,
+  "tts_voice": "Daniel",
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "CHANGE_ORDER",
+    "items": [
+      {
+        "productId": "TSH-PLN",
+        "variant": "black",
+        "size": "XL",
+        "qty": 1
+      }
+    ],
+    "delivery": {
+      "location": null,
+      "time": null
+    }
+  }
+}

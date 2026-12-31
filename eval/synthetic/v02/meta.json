@@ -1,0 +1,35 @@
+{
+  "id": "v02",
+  "modality": "VOICE_NOTE",
+  "synthetic": true,
+  "tts_voice": "Aman",
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "DRS-MAXI",
+        "variant": "red",
+        "size": "M",
+        "qty": 1
+      },
+      {
+        "productId": "TSH-PLN",
+        "variant": "white",
+        "size": "L",
+        "qty": 3
+      }
+    ],
+    "delivery": {
+      "location": "East Legon",
+      "time": "tomorrow afternoon"
+    }
+  }
+}

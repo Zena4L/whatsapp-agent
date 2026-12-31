@@ -1,0 +1,29 @@
+{
+  "id": "v06",
+  "modality": "VOICE_NOTE",
+  "synthetic": true,
+  "tts_voice": "Aman",
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "WIG-BOB",
+        "variant": "natural black",
+        "size": "12 inch",
+        "qty": 2
+      }
+    ],
+    "delivery": {
+      "location": "Adenta",
+      "time": "Friday evening"
+    }
+  }
+}

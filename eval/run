@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Run the eval harness (P1.5). Examples:
+#   ./eval/run                       # config a on eval/synthetic
+#   ./eval/run --eval.run=a,c        # several configs
+#   ./eval/run --eval.data=eval/data # real samples (git-ignored)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+JAR=target/whatsapp-order-assistant-0.1.0-SNAPSHOT.jar
+if [[ ! -f "$JAR" || -n "$(find src pom.xml -newer "$JAR" -print -quit)" ]]; then
+  ./mvnw -q -B -ntp package -DskipTests
+fi
+./scripts/ollama-models.sh --warm-only >/dev/null
+# Spring Shell treats program arguments as shell commands, so pass settings as system properties.
+props=()
+for arg in "$@"; do
+  [[ "$arg" == --* ]] || { echo "unexpected argument: $arg (use --key=value)" >&2; exit 2; }
+  props+=("-D${arg#--}")
+done
+exec java --enable-native-access=ALL-UNNAMED -Dspring.profiles.active=eval ${props[@]+"${props[@]}"} -jar "$JAR"

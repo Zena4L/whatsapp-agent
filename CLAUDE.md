@@ -27,12 +27,14 @@ Base package: `com.orderassistant`.
 
 ```bash
 docker compose up -d                     # Postgres + pgvector on localhost:5434
+./scripts/ollama-models.sh               # create/warm the 8k-context Ollama model aliases
+./eval/run --eval.run=a,c                # voice/text eval harness (see eval/README.md)
 ./mvnw test                              # unit tests
 ./mvnw -q package -DskipTests            # build the jar
 java -jar target/whatsapp-order-assistant-0.1.0-SNAPSHOT.jar   # Embabel shell (interactive)
 ```
 
-The shell is interactive and ignores command-line arguments. To run a command from a script, pipe it in: `printf 'demo\n' | java -jar target/...jar`.
+The shell is interactive and ignores command-line arguments. To run a command from a script, pipe it in: `printf 'help\n' | java -jar target/...jar`. Program arguments are treated as shell commands, so pass settings as `-D` system properties (see `eval/run`).
 
 Local ports: app 8081, Postgres 5434 (8080 and 5433 are used by another project on this machine).
 
@@ -41,4 +43,6 @@ Local ports: app 8081, Postgres 5434 (8080 and 5433 are used by another project 
 - Commit messages reference the plan task: `P2.3: webhook signature verification`.
 - Kotlin data classes for domain and LLM output types; constructor injection; no field injection.
 - Model names and thresholds come from config (`application.yml` / env vars), never hard-coded.
+- Use the `-8k` Ollama aliases (`ollama/*.Modelfile`), not the base model names: Embabel doesn't send `num_ctx`, and without it gemma4 evicts qwen3.
+- The LLM reports what the customer *said*; code maps it to catalog values (`CatalogResolver`). Don't ask the LLM to convert sizes or look up facts.
 - Tests: unit-test Embabel actions with `FakeOperationContext` (see the skill's `references/testing.md`); integration tests use recorded webhook fixtures.

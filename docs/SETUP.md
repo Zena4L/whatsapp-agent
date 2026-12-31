@@ -52,7 +52,9 @@ Then fully restart Ollama. Quitting from the menu bar may leave the server runni
 
 ### Keeping both models loaded
 
-The app must send `"options": {"num_ctx": 8192}` on **every** Ollama request. Without it, gemma4:e4b (MLX runner) reserves its full 131k context, and qwen3:8b gets unloaded on each switch (3–5 s reload). With it, both stay loaded (~15 GB) and warm calls take 0.2–0.3 s.
+Use the 8k-context aliases `qwen3-8b-8k` and `gemma4-e4b-8k` (defined in `ollama/*.Modelfile`, created by `./scripts/ollama-models.sh`). Embabel 1.5.6 doesn't send `num_ctx`, so the context size has to be set on the model. Load qwen3 first, then gemma4 (the script does this): in that order neither gets evicted.
+
+Direct Ollama calls should still send `"options": {"num_ctx": 8192}`. Without it, gemma4:e4b (MLX runner) reserves its full 131k context, and qwen3:8b gets unloaded on each switch (3–5 s reload). With it, both stay loaded (~15 GB) and warm calls take 0.2–0.3 s.
 
 If something loads gemma4 without `num_ctx` first, unload it: `curl localhost:11434/api/generate -d '{"model":"gemma4:e4b","keep_alive":0}'`.
 

@@ -1,0 +1,29 @@
+{
+  "id": "t08",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "pcm",
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "BAG-TOTE",
+        "variant": "brown",
+        "size": null,
+        "qty": 1
+      }
+    ],
+    "delivery": {
+      "location": "Kasoa",
+      "time": "next week Monday"
+    }
+  }
+}

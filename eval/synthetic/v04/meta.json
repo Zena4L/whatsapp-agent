@@ -1,0 +1,22 @@
+{
+  "id": "v04",
+  "modality": "VOICE_NOTE",
+  "synthetic": true,
+  "tts_voice": "Flo (English (UK))",
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "ASK_QUESTION",
+    "items": [],
+    "delivery": {
+      "location": null,
+      "time": null
+    }
+  }
+}

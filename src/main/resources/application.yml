@@ -12,15 +12,14 @@ embabel:
         ollama:
           base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
   models:
-    # A role name; resolved per call. See .claude/skills/embabel/references/setup-and-config.md
     default-llm: cheapest
     default-embedding-model: embeddinggemma:latest
     roles:
       cheapest:
         ollama:
-          model: ${LLM_CHEAPEST_MODEL:qwen3:8b}
+          model: ${LLM_CHEAPEST_MODEL:qwen3-8b-8k:latest}
           temperature: 0.0
       best:
         ollama:
-          model: ${LLM_BEST_MODEL:qwen3:8b}
+          model: ${LLM_BEST_MODEL:qwen3-8b-8k:latest}
           temperature: 0.0

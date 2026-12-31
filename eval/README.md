@@ -2,7 +2,7 @@
 
 The Phase 1 harness measures how well the system understands real orders, especially mixed English/Twi voice notes. It needs real samples: target **≥ 50 voice notes (aim for 100) and ≥ 50 text orders**.
 
-> **Status:** draft (P0.9). The dataset format is finalised in P1.1. Have the consent wording checked as part of P8.1 (Ghana Data Protection Act, 2012 (Act 843) / Data Protection Commission).
+> **Status:** format final (P1.1). Consent wording is a draft: have it checked as part of P8.1 (Ghana Data Protection Act, 2012 (Act 843) / Data Protection Commission).
 
 ## Rules
 
@@ -26,14 +26,33 @@ Ways to collect:
 - **Pilot sellers' existing chats:** ask the customer with the message above before exporting anything. If you can't reach them, don't use it.
 - **Role-play:** ask friends and family who speak Twi/English to record orders in their own words, using the sample catalog (`eval/catalog.json`). Same consent wording. Ask them to vary: accents, background noise, length, multi-item orders, unclear sizes, local place names.
 
-## Dataset format (draft, finalised in P1.1)
+## Running the eval
+
+```bash
+./scripts/ollama-models.sh                 # once: create the 8k-context model aliases
+./eval/scripts/make-synthetic-audio.sh     # once: generate audio for the synthetic voice samples
+./eval/run                                 # config a on eval/synthetic
+./eval/run --eval.run=a,c                  # several configs (defined in src/main/resources/application-eval.yml)
+./eval/run --eval.data=eval/data           # your real samples (git-ignored)
+```
+
+Results go to `eval/results/<timestamp>.csv` (one row per sample × config) and `.md` (summary: order-level and field-level accuracy for voice and text separately, p50/p95 latency per stage, confidence calibration, failures). `eval/results/` is git-ignored because real transcripts are personal data.
+
+Two sample sets:
+- `eval/synthetic/`: committed, made-up orders against `eval/catalog.json`; voice audio generated with macOS text-to-speech. Good for checking the pipeline, **not** for judging accuracy on real Ghanaian voices.
+- `eval/data/`: real samples, git-ignored. Same format.
+
+## Dataset format
 
 ```
-eval/data/<id>/
-  audio.ogg        # voice note as received from WhatsApp (Ogg/Opus); absent for text samples
-  text.txt         # text order; absent for voice samples
-  meta.json
+eval/<set>/<id>/
+  meta.json        # ground truth + consent
+  audio.ogg        # voice note as received from WhatsApp (Ogg/Opus); voice samples only
+  text.txt         # text order; text samples only
+  speech.txt       # synthetic voice samples only: the script fed to text-to-speech
 ```
+
+The folder name must equal `id`. Samples whose `consent.given` is not `true` are skipped, never scored.
 
 `meta.json`:
 
@@ -44,11 +63,10 @@ eval/data/<id>/
   "consent": { "given": true, "date": "2027-01-05", "method": "whatsapp-message" },
   "contains_pii": false,
   "language_mix": ["en", "tw"],
-  "duration_s": 14.2,
   "expected": {
     "intent": "PLACE_ORDER",
     "items": [
-      { "product": "Air sneakers", "variant": "black", "size": "42", "qty": 2 }
+      { "productId": "SNK-AIR", "variant": "black", "size": "42", "qty": 2 }
     ],
     "delivery": { "location": "Madina", "time": "Saturday afternoon" }
   },
@@ -56,4 +74,15 @@ eval/data/<id>/
 }
 ```
 
+- `modality`: `VOICE_NOTE` or `TEXT`.
+- `intent`: `PLACE_ORDER`, `ASK_QUESTION`, `CHANGE_ORDER`, `ORDER_STATUS` or `OTHER`.
+- `items`: use catalog ids and the catalog's spelling of variant and size; `null` when the customer didn't say it. `qty` is 1 if no number was said. Items are only scored for `PLACE_ORDER` and `CHANGE_ORDER`.
+- `delivery.location` is scored per field; `delivery.time` is recorded but not scored yet.
+
 `expected` is written by a person listening carefully. It is the ground truth the harness scores against.
+
+## How scoring works
+
+- **Order-level correct:** intent right, and (for orders/changes) every item's product, variant, size and quantity right, with no extra items. Item order doesn't matter.
+- **Field-level:** each field counted separately; extra items count against `item.product`.
+- **Confidence calibration:** order-level accuracy within each confidence band (< 0.3, 0.3–0.6, ≥ 0.6), to tune the P4.2 thresholds.

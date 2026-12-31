@@ -1,0 +1,30 @@
+{
+  "id": "v09",
+  "modality": "VOICE_NOTE",
+  "synthetic": true,
+  "tts_voice": "Daniel",
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "tw",
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "DRS-MAXI",
+        "variant": "red",
+        "size": "L",
+        "qty": 2
+      }
+    ],
+    "delivery": {
+      "location": "Tema",
+      "time": null
+    }
+  }
+}

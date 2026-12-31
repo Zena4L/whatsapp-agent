@@ -1,0 +1,29 @@
+{
+  "id": "t04",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "tw",
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "SND-LEA",
+        "variant": "brown",
+        "size": "40",
+        "qty": 1
+      }
+    ],
+    "delivery": {
+      "location": "Lapaz",
+      "time": null
+    }
+  }
+}

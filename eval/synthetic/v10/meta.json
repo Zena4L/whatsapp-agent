@@ -1,0 +1,29 @@
+{
+  "id": "v10",
+  "modality": "VOICE_NOTE",
+  "synthetic": true,
+  "tts_voice": "Aman",
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "SND-LEA",
+        "variant": "black",
+        "size": null,
+        "qty": 1
+      }
+    ],
+    "delivery": {
+      "location": "Osu",
+      "time": null
+    }
+  }
+}

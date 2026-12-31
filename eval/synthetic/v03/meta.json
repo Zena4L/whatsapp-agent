@@ -1,0 +1,30 @@
+{
+  "id": "v03",
+  "modality": "VOICE_NOTE",
+  "synthetic": true,
+  "tts_voice": "Daniel",
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en",
+    "tw"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "SND-LEA",
+        "variant": "brown",
+        "size": "39",
+        "qty": 1
+      }
+    ],
+    "delivery": {
+      "location": "Kasoa",
+      "time": null
+    }
+  }
+}

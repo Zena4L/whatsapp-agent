@@ -1,0 +1,21 @@
+{
+  "id": "t07",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "pcm"
+  ],
+  "expected": {
+    "intent": "ORDER_STATUS",
+    "items": [],
+    "delivery": {
+      "location": null,
+      "time": null
+    }
+  }
+}

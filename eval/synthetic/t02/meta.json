@@ -1,0 +1,34 @@
+{
+  "id": "t02",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "DRS-MAXI",
+        "variant": "yellow",
+        "size": "M",
+        "qty": 1
+      },
+      {
+        "productId": "TSH-PLN",
+        "variant": "grey",
+        "size": "XL",
+        "qty": 1
+      }
+    ],
+    "delivery": {
+      "location": "Achimota",
+      "time": "tomorrow"
+    }
+  }
+}
