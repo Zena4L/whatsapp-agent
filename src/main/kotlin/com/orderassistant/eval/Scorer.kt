@@ -1,5 +1,6 @@
 package com.orderassistant.eval
 
+import com.orderassistant.intent.CatalogResolver
 import com.orderassistant.intent.CustomerIntent
 import com.orderassistant.intent.IntentType
 import com.orderassistant.intent.RequestedItem
@@ -88,20 +89,13 @@ object Scorer {
 
     internal fun norm(s: String?): String? = s?.lowercase()?.replace(Regex("[^a-z0-9]+"), " ")?.trim()?.ifEmpty { null }
 
-    private val sizeWords = mapOf(
-        "small" to "s", "medium" to "m", "large" to "l", "extra large" to "xl", "x large" to "xl",
-        "extra extra large" to "xxl", "2xl" to "xxl",
-    )
-
-    internal fun normSize(s: String?): String? {
-        val n = norm(s)?.removePrefix("size ")?.trim() ?: return null
-        val compact = n.replace(Regex("\\s*(inch|inches|in)$"), " inch").trim()
-        return sizeWords[compact] ?: compact
-    }
+    /** Same normaliser as [CatalogResolver], so the eval and the app agree on what counts as the same size. */
+    internal fun normSize(s: String?): String? = s?.takeIf { it.isNotBlank() }?.let { CatalogResolver.sizeKey(it) }?.ifEmpty { null }
 
     internal fun locationMatches(expected: String?, actual: String?): Boolean {
         val e = norm(expected); val a = norm(actual)
         if (e == null || a == null) return e == a
-        return a == e || a.contains(e) || e.contains(a)
+        // Whole-word match only: "east legon, near the mall" matches "East Legon", but "na" does not match "Madina".
+        return " $a ".contains(" $e ") || " $e ".contains(" $a ")
     }
 }

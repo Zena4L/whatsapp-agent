@@ -20,7 +20,7 @@ import tools.jackson.databind.ObjectMapper
 @Configuration
 @Profile("!eval")
 @EnableScheduling
-@EnableConfigurationProperties(WhatsAppProperties::class)
+@EnableConfigurationProperties(WhatsAppProperties::class, WebhookProperties::class)
 class WhatsAppConfig {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -38,9 +38,8 @@ class WhatsAppConfig {
     fun webhookProcessor(
         events: WebhookEventRepository, businesses: BusinessRepository, customers: CustomerRepository,
         messages: MessageLogRepository, normalizer: InboundNormalizer, handler: InboundMessageHandler,
-        tx: TransactionTemplate, mapper: ObjectMapper,
-        @Value("\${app.webhooks.max-attempts:5}") maxAttempts: Int,
-    ) = WebhookProcessor(events, businesses, customers, messages, normalizer, handler, tx, mapper, maxAttempts)
+        tx: TransactionTemplate, mapper: ObjectMapper, settings: WebhookProperties,
+    ) = WebhookProcessor(events, businesses, customers, messages, normalizer, handler, tx, mapper, settings)
 
     /** Dev convenience: make sure the business for the test number exists (P2.0 / Gate 2). */
     @Bean

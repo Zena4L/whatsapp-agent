@@ -9,8 +9,11 @@ JAR=target/whatsapp-order-assistant-0.1.0-SNAPSHOT.jar
 if [[ ! -f "$JAR" || -n "$(find src pom.xml -newer "$JAR" -print -quit)" ]]; then
   ./mvnw -q -B -ntp package -DskipTests
 fi
-./scripts/ollama-models.sh --warm-only >/dev/null
-# Spring Shell treats program arguments as shell commands, so pass settings as system properties.
+./scripts/ollama-models.sh --warm-only >/dev/null || {
+  echo "Could not warm the Ollama models. Is Ollama running, and were the aliases created with ./scripts/ollama-models.sh?" >&2
+  exit 1
+}
+# Settings are passed as system properties (-Dkey=value) so they apply to the eval profile's runner.
 props=()
 for arg in "$@"; do
   [[ "$arg" == --* ]] || { echo "unexpected argument: $arg (use --key=value)" >&2; exit 2; }

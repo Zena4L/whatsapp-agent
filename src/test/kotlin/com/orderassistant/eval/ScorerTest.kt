@@ -98,9 +98,15 @@ class ScorerTest {
         assertEquals("m", Scorer.normSize("Medium"))
         assertEquals("xl", Scorer.normSize("extra large"))
         assertEquals("42", Scorer.normSize("Size 42"))
-        assertEquals("12 inch", Scorer.normSize("12 inches"))
+        assertEquals("12inch", Scorer.normSize("12 inches"))
+        assertEquals("12inch", Scorer.normSize("12\""))
+        assertEquals("xxl", Scorer.normSize("2 XL"))
+        assertEquals("xxl", Scorer.normSize("double XL"))
+        assertEquals("xxl", Scorer.normSize("double extra large"))
         assertTrue(Scorer.locationMatches("East Legon", "east legon, near the mall"))
         assertFalse(Scorer.locationMatches("Madina", "Kasoa"))
         assertFalse(Scorer.locationMatches("Madina", null))
+        assertFalse(Scorer.locationMatches("Madina", "na"))
+        assertTrue(Scorer.locationMatches("Madina", "Madina"))
     }
 }

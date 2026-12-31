@@ -6,9 +6,12 @@ cd "$(dirname "$0")/.."
 OLLAMA="${OLLAMA_BASE_URL:-http://localhost:11434}"
 
 create() { ollama create "$1" -f "ollama/$1.Modelfile" >/dev/null && echo "alias ready: $1"; }
-warm()   { curl -sf "$OLLAMA/api/chat" -o /dev/null \
-             -d "{\"model\":\"$1\",\"stream\":false,\"think\":false,\"messages\":[{\"role\":\"user\",\"content\":\"OK\"}]}" \
-           && echo "warm: $1"; }
+warm()   {
+  curl -sSf "$OLLAMA/api/chat" -o /dev/null \
+    -d "{\"model\":\"$1\",\"stream\":false,\"think\":false,\"messages\":[{\"role\":\"user\",\"content\":\"OK\"}]}" \
+    || { echo "could not warm $1 at $OLLAMA (is Ollama running? does the alias exist?)" >&2; return 1; }
+  echo "warm: $1"
+}
 
 if [[ "${1:-}" != "--warm-only" ]]; then
   create qwen3-8b-8k

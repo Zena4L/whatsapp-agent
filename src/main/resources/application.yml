@@ -18,7 +18,9 @@ app:
     echo-enabled: ${WHATSAPP_ECHO_ENABLED:false}
   webhooks:
     poll-interval: 500ms
-    max-attempts: 5
+    max-attempts: 8        # then the event is FAILED and logged at ERROR
+    retry-backoff: 5s      # doubles after each failed attempt
+    lease: 5m              # how long a worker owns an event before another may take it over
   dev:
     seed-phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
 
@@ -32,11 +34,11 @@ embabel:
     default-llm: cheapest
     default-embedding-model: embeddinggemma:latest
     roles:
-      cheapest:
+      cheapest:            # intent extraction: config (c) won Gate 1 (provisional), gemma4 for listening and extracting
         ollama:
-          model: ${LLM_CHEAPEST_MODEL:qwen3-8b-8k:latest}
+          model: ${LLM_CHEAPEST_MODEL:gemma4-e4b-8k:latest}
           temperature: 0.0
-      best:
+      best:                # agent reasoning and tool calls; revisit in Phase 3
         ollama:
           model: ${LLM_BEST_MODEL:qwen3-8b-8k:latest}
           temperature: 0.0

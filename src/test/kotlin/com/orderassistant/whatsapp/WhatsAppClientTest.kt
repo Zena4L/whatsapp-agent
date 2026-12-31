@@ -115,4 +115,37 @@ class WhatsAppClientTest {
         val e = assertThrows<IllegalStateException> { WhatsAppClient(WhatsAppProperties(accessToken = "t")).sendText("P", "1", "x") }
         assertTrue(e.message!!.contains("graph-api-version"))
     }
+
+    @Test
+    fun `a timed-out send is not retried, because Meta may have accepted it`() {
+        val slow = WhatsAppClient(
+            WhatsAppProperties(accessToken = "TEST_TOKEN", graphBaseUrl = graph.baseUrl, graphApiVersion = "vTEST", requestTimeout = java.time.Duration.ofMillis(200)),
+            sleeper = { sleeps += it },
+        )
+        graph.enqueue("/messages", FakeGraphApi.Response(200, """{"messages":[{"id":"wamid.LATE"}]}""", delayMs = 1000))
+        assertThrows<WhatsAppDeliveryUnknownException> { slow.sendText("PNID", "2332", "Hello") }
+        assertEquals(1, graph.requests.size)
+    }
+
+    @Test
+    fun `a timed-out mark-read is retried, because repeating it is harmless`() {
+        val slow = WhatsAppClient(
+            WhatsAppProperties(accessToken = "TEST_TOKEN", graphBaseUrl = graph.baseUrl, graphApiVersion = "vTEST", requestTimeout = java.time.Duration.ofMillis(200)),
+            sleeper = { sleeps += it },
+        )
+        graph.enqueue("/messages", FakeGraphApi.Response(200, """{"success":true}""", delayMs = 1000))
+        slow.markReadWithTyping("PNID", "wamid.IN1")
+        assertEquals(2, graph.requests.size)
+    }
+
+    @Test
+    fun `a send that cannot connect is retried, because it never reached Meta`() {
+        val closed = java.net.ServerSocket(0).use { it.localPort }  // nothing listens here any more
+        val offline = WhatsAppClient(
+            WhatsAppProperties(accessToken = "TEST_TOKEN", graphBaseUrl = "http://127.0.0.1:$closed", graphApiVersion = "vTEST"),
+            sleeper = { sleeps += it },
+        )
+        assertThrows<java.net.ConnectException> { offline.sendText("PNID", "2332", "Hello") }
+        assertEquals(2, sleeps.size, "3 attempts, 2 backoffs")
+    }
 }

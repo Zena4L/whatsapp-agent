@@ -1,8 +1,12 @@
 package com.orderassistant.whatsapp
 
 import com.orderassistant.messaging.BusinessRepository
+import com.orderassistant.messaging.MessageLogRepository
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -23,6 +27,7 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
+import java.time.Duration
 
 /** P2.7: webhook -> store -> process -> log -> echo, against real Postgres and a fake Graph API. */
 @SpringBootTest
@@ -52,6 +57,7 @@ class WebhookIntegrationTest {
             registry.add("app.whatsapp.graph-api-version") { "vTEST" }
             registry.add("app.whatsapp.echo-enabled") { "true" }
             registry.add("app.whatsapp.initial-backoff") { "1ms" }
+            registry.add("app.whatsapp.request-timeout") { "500ms" }
             registry.add("app.dev.seed-phone-number-id") { "PHONE_NUMBER_ID" }
             // Drive processing from the test instead of the background poller.
             registry.add("app.webhooks.poll-interval") { "1h" }
@@ -64,6 +70,8 @@ class WebhookIntegrationTest {
     @Autowired lateinit var jdbc: JdbcClient
     @Autowired lateinit var processor: WebhookProcessor
     @Autowired lateinit var businesses: BusinessRepository
+    @Autowired lateinit var events: WebhookEventRepository
+    @Autowired lateinit var messages: MessageLogRepository
 
     private val signer = SignatureVerifier(SECRET)
 
@@ -141,13 +149,89 @@ class WebhookIntegrationTest {
     }
 
     @Test
-    fun `failed reply is retried on the next attempt, then not repeated`() {
+    fun `failed reply waits for its backoff, is retried once due, then not repeated`() {
         graph.enqueue("/messages", FakeGraphApi.Response(400, """{"error":{"message":"bad","code":100}}"""))
         deliver(fixture("text"))
-        drain()  // first attempt fails, event stays PENDING; drain retries it immediately and succeeds
+        drain()  // first attempt fails; the retry is scheduled ~5 s later, so drain stops
+        assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE status = 'PENDING' AND attempts = 1 AND next_attempt_at > now() AND locked_until IS NULL"))
+        assertEquals(1, count("SELECT count(*) FROM message_log WHERE direction = 'IN' AND handled_at IS NULL AND claimed_until IS NULL"))
+        assertFalse(processor.processNext(), "not due yet")
+
+        jdbc.sql("UPDATE webhook_event SET next_attempt_at = now()").update()
+        drain()
         assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE status = 'DONE' AND attempts = 2"))
         assertEquals(1, count("SELECT count(*) FROM message_log WHERE direction = 'IN' AND handled_at IS NOT NULL"))
         assertEquals(2, echoes().size, "one failed call, one successful")
+    }
+
+    @Test
+    fun `backoff doubles after each failure`() {
+        deliver(fixture("text"))
+        val id = jdbc.sql("SELECT id FROM webhook_event").query(java.util.UUID::class.java).single()
+        jdbc.sql("UPDATE webhook_event SET attempts = 3").update()
+        events.markAttemptFailed(id, "boom", maxAttempts = 8, backoff = Duration.ofSeconds(5))
+        // 5 s x 2^3 = 40 s
+        assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE next_attempt_at BETWEEN now() + interval '39 s' AND now() + interval '41 s'"))
+    }
+
+    @Test
+    fun `the last failed attempt marks the event FAILED and it is never retried`() {
+        graph.default = { FakeGraphApi.Response(400, """{"error":{"message":"bad","code":100}}""") }
+        deliver(fixture("text"))
+        jdbc.sql("UPDATE webhook_event SET attempts = 7").update()  // max-attempts is 8
+        drain()
+        assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE status = 'FAILED' AND attempts = 8 AND last_error LIKE '%bad%'"))
+        jdbc.sql("UPDATE webhook_event SET next_attempt_at = now()").update()
+        assertFalse(processor.processNext())
+        assertEquals(1, echoes().size)
+    }
+
+    @Test
+    fun `a claimed event is not taken by a second worker until its lease ends`() {
+        deliver(fixture("text"))
+        assertNotNull(events.claimNext(8, Duration.ofMinutes(5)))     // worker A
+        assertNull(events.claimNext(8, Duration.ofMinutes(5)))        // worker B gets nothing
+        assertFalse(processor.processNext())
+        assertTrue(echoes().isEmpty())
+
+        jdbc.sql("UPDATE webhook_event SET locked_until = now() - interval '1 s'").update()  // worker A died
+        drain()
+        assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE status = 'DONE'"))
+        assertEquals(1, echoes().size)
+    }
+
+    @Test
+    fun `only one worker may claim an inbound message`() {
+        deliver(fixture("text"))
+        drain()
+        val id = jdbc.sql("SELECT id FROM message_log WHERE direction = 'IN'").query(java.util.UUID::class.java).single()
+        assertFalse(messages.claim(id, Duration.ofMinutes(5)), "already handled")
+
+        jdbc.sql("UPDATE message_log SET handled_at = NULL").update()
+        assertTrue(messages.claim(id, Duration.ofMinutes(5)))
+        assertFalse(messages.claim(id, Duration.ofMinutes(5)), "held by the first claim")
+        messages.release(id)
+        assertTrue(messages.claim(id, Duration.ofMinutes(5)))
+    }
+
+    @Test
+    fun `a duplicate delivery skips a message another worker is handling`() {
+        deliver(fixture("text"))
+        drain()
+        jdbc.sql("UPDATE message_log SET handled_at = NULL, claimed_until = now() + interval '5 min'").update()
+        deliver(fixture("text"))  // Meta retry while "another worker" holds the message
+        drain()
+        assertEquals(1, echoes().size)
+    }
+
+    @Test
+    fun `a reply that may have been delivered is not sent again`() {
+        graph.enqueue("/messages", FakeGraphApi.Response(200, """{"messages":[{"id":"wamid.LATE"}]}""", delayMs = 2000))
+        deliver(fixture("text"))
+        drain()
+        assertEquals(1, echoes().size)
+        assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE status = 'DONE'"))
+        assertEquals(1, count("SELECT count(*) FROM message_log WHERE direction = 'IN' AND handled_at IS NOT NULL"))
     }
 
     @Test

@@ -19,7 +19,7 @@ WhatsApp order assistant for social sellers in Ghana: understands customer text 
 
 ## Stack
 
-Kotlin 2.1 + Spring Boot 4.1 + Embabel Agent 1.5.6, Maven. Built on the installed JDK 26, targeting Java 21 bytecode. Ollama for local models (`qwen3:8b`, `gemma4:e4b`, `embeddinggemma`). Postgres 17 + pgvector in Docker.
+Kotlin 2.1 + Spring Boot 4.1 + Embabel Agent 1.5.6, Maven. Built on the installed JDK 26, targeting Java 21 bytecode. Ollama for local models (`qwen3:8b`, `gemma4:e4b`, `embeddinggemma`), called through the `-8k` aliases. Postgres 17 + pgvector in Docker.
 
 Base package: `com.orderassistant`.
 
@@ -31,10 +31,10 @@ docker compose up -d                     # Postgres + pgvector on localhost:5434
 ./eval/run --eval.run=a,c                # voice/text eval harness (see eval/README.md)
 ./mvnw test                              # unit + integration tests (integration tests start Postgres via Testcontainers; Docker must be running)
 ./mvnw -q package -DskipTests            # build the jar
-java -jar target/whatsapp-order-assistant-0.1.0-SNAPSHOT.jar   # web app on :8081 (needs docker compose up; reads .env vars)
+./scripts/run-app.sh                     # web app on :8081 (needs docker compose up); builds if stale, loads .env
 ```
 
-The app needs `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` to accept webhooks (it warns at startup if they're missing). `WHATSAPP_ECHO_ENABLED=true` turns on the Gate 2 echo reply.
+Spring Boot does not read `.env` itself: `scripts/run-app.sh` sources it, or export the variables. The app needs `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` to accept webhooks (it warns at startup if they're missing). `WHATSAPP_ECHO_ENABLED=true` turns on the Gate 2 echo reply.
 
 Code that needs the database must be `@Profile("!eval")`: the eval profile runs without a database.
 

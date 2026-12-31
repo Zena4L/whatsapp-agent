@@ -55,19 +55,25 @@ class CatalogResolver {
         )
         private val letterSizes = linkedMapOf(
             "double extra large" to "xxl", "extra extra large" to "xxl", "2xl" to "xxl", "xxl" to "xxl",
+            "doublexl" to "xxl", "xxlarge" to "xxl", "xlarge" to "xl",
             "extra large" to "xl", "x large" to "xl", "xl" to "xl",
             "extra small" to "xs", "xs" to "xs",
             "small" to "s", "medium" to "m", "large" to "l",
         )
 
-        /** Normalised comparison key: "Size forty two" -> "42", "large" -> "l", "12 inches" -> "12inch". */
+        /**
+         * Normalised comparison key: "Size forty two" -> "42", "large" -> "l", "12 inches" -> "12inch", "2 XL" -> "xxl".
+         * The one size normaliser: the eval scorer uses it too.
+         */
         internal fun sizeKey(raw: String): String {
             var s = raw.lowercase().replace("\"", " inch ").replace(Regex("[^a-z0-9]+"), " ").trim()
             s = s.removePrefix("size ").removePrefix("number ").trim()
             s = wordsToNumbers(s)
-            s = s.replace(Regex("\\b(inches|inch|in)\\b"), "inch")
+            // "in" means inch only right after a number ("12 in"), not as an ordinary word
+            s = s.replace(Regex("(\\d) ?(inches|inch|in)\\b"), "$1inch")
             letterSizes[s]?.let { return it }
-            return s.replace(" ", "")
+            val compact = s.replace(" ", "")
+            return letterSizes[compact] ?: compact
         }
 
         private fun wordsToNumbers(s: String): String {

@@ -4,8 +4,10 @@ import org.slf4j.LoggerFactory
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import tools.jackson.module.kotlin.readValue
 import java.io.IOException
+import java.net.ConnectException
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
@@ -24,8 +26,16 @@ class WhatsAppApiException(
 ) : RuntimeException(message)
 
 /**
+ * A send failed in a way that leaves it unknown whether Meta accepted it (e.g. the response timed out).
+ * It is not retried, at any level, because a retry could deliver the same message twice.
+ */
+class WhatsAppDeliveryUnknownException(message: String, cause: Throwable) : RuntimeException(message, cause)
+
+/**
  * P2.5: WhatsApp Cloud API client: send text, buttons, lists, templates and audio; upload/download media;
  * mark as read with typing indicator. Retries 429/5xx/network errors with exponential backoff.
+ * Sending a message is not idempotent, so a send is retried only when Meta certainly did not accept it
+ * (rate limit, 5xx, or the connection never opened); otherwise it throws [WhatsAppDeliveryUnknownException].
  */
 class WhatsAppClient(
     private val props: WhatsAppProperties,
@@ -131,11 +141,11 @@ class WhatsAppClient(
             put(type, content)
             replyTo?.let { put("context", mapOf("message_id" to it)) }
         }
-        val response = mapper.readValue<SendResponse>(post(url("$phoneNumberId/messages"), body).body())
+        val response = mapper.readValue<SendResponse>(post(url("$phoneNumberId/messages"), body, idempotent = false).body())
         return response.messages.firstOrNull()?.id ?: throw WhatsAppApiException("No message id in response", 200, null, false)
     }
 
-    private fun post(uri: URI, body: Any): HttpResponse<String> = execute {
+    private fun post(uri: URI, body: Any, idempotent: Boolean = true): HttpResponse<String> = execute(idempotent) {
         authorized(HttpRequest.newBuilder(uri))
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build()
@@ -151,8 +161,8 @@ class WhatsAppClient(
         return builder.timeout(props.requestTimeout).header("Authorization", "Bearer ${props.accessToken}")
     }
 
-    private fun execute(request: () -> HttpRequest): HttpResponse<String> =
-        withRetry { http.send(request(), HttpResponse.BodyHandlers.ofString()).also { check(it.statusCode(), it.body()) } }
+    private fun execute(idempotent: Boolean = true, request: () -> HttpRequest): HttpResponse<String> =
+        withRetry(idempotent) { http.send(request(), HttpResponse.BodyHandlers.ofString()).also { check(it.statusCode(), it.body()) } }
 
     private fun executeBytes(request: () -> HttpRequest): ByteArray =
         withRetry {
@@ -161,13 +171,18 @@ class WhatsAppClient(
             r.body()
         }
 
-    private fun <T> withRetry(call: () -> T): T {
+    private fun <T> withRetry(idempotent: Boolean = true, call: () -> T): T {
         var attempt = 1
         var backoff = props.initialBackoff.toMillis()
         while (true) {
             try {
                 return call()
             } catch (e: Exception) {
+                // The connection never opened, so the request cannot have reached Meta.
+                val neverSent = e is ConnectException || e is HttpConnectTimeoutException
+                if (!idempotent && e is IOException && !neverSent) {
+                    throw WhatsAppDeliveryUnknownException("Send outcome unknown: ${e.javaClass.simpleName}: ${e.message}", e)
+                }
                 val retryable = (e is WhatsAppApiException && e.retryable) || e is IOException
                 if (!retryable || attempt >= props.maxAttempts) throw e
                 log.warn("WhatsApp call failed (attempt {}/{}), retrying in {} ms: {}", attempt, props.maxAttempts, backoff, e.message)

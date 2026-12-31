@@ -6,6 +6,7 @@ import com.orderassistant.domain.Direction
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Repository
+import java.time.Duration
 import java.util.UUID
 
 @Repository
@@ -74,14 +75,32 @@ class MessageLogRepository(private val jdbc: JdbcClient) {
             """.trimIndent(),
         ).param("id", UUID.randomUUID()).param("b", businessId).param("c", customerId).param("w", waMessageId)
             .param("m", modality).param("t", text).param("r", replyTo).param("p", payloadJson).update()
-        return jdbc.sql("SELECT id, handled_at IS NOT NULL AS handled FROM message_log WHERE direction = 'IN' AND wa_message_id = :w")
-            .param("w", waMessageId)
+        return jdbc.sql(
+            "SELECT id, handled_at IS NOT NULL AS handled FROM message_log WHERE direction = 'IN' AND wa_message_id = :w AND business_id = :b",
+        ).param("w", waMessageId).param("b", businessId)
             .query { rs, _ -> LoggedMessage(rs.getObject("id", UUID::class.java), rs.getBoolean("handled")) }
             .single()
     }
 
+    /**
+     * Claims an unhandled inbound message for one worker until the lease ends. False means it is already
+     * handled or another worker holds it, so the caller must not run the handler.
+     */
+    fun claim(id: UUID, lease: Duration): Boolean =
+        jdbc.sql(
+            """
+            UPDATE message_log SET claimed_until = now() + make_interval(secs => :lease)
+            WHERE id = :id AND handled_at IS NULL AND (claimed_until IS NULL OR claimed_until < now())
+            """.trimIndent(),
+        ).param("id", id).param("lease", lease.toMillis() / 1000.0).update() == 1
+
+    /** Gives a claim back after a failed attempt, so the retry can claim it at once. */
+    fun release(id: UUID) {
+        jdbc.sql("UPDATE message_log SET claimed_until = NULL WHERE id = :id AND handled_at IS NULL").param("id", id).update()
+    }
+
     fun markHandled(id: UUID) {
-        jdbc.sql("UPDATE message_log SET handled_at = now() WHERE id = :id").param("id", id).update()
+        jdbc.sql("UPDATE message_log SET handled_at = now(), claimed_until = NULL WHERE id = :id").param("id", id).update()
     }
 
     fun recordOutbound(businessId: UUID, customerId: UUID?, waMessageId: String?, modality: String, text: String?, replyTo: String?) {

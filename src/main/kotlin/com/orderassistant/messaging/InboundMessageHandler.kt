@@ -16,11 +16,16 @@ fun interface InboundMessageHandler {
 
 /** Gate 2 check: replies "You said: ..." (app.whatsapp.echo-enabled=true). */
 class EchoHandler(private val client: WhatsAppClient, private val messages: MessageLogRepository) : InboundMessageHandler {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     override fun handle(message: NormalizedMessage, context: InboundContext) {
         val to = message.customerPhone ?: message.customerUserId
         val reply = "You said: " + (message.text ?: "[${message.modality.name.lowercase()}]")
         val wamid = client.sendText(message.businessPhoneNumberId, to, reply, replyTo = message.waMessageId)
-        messages.recordOutbound(context.business.id, context.customer.id, wamid, "TEXT", reply, message.waMessageId)
+        // The reply is already sent: a failure to log it must not make the event retry and send it again.
+        // Phase 3 should record the reply in an outbox before sending instead.
+        runCatching { messages.recordOutbound(context.business.id, context.customer.id, wamid, "TEXT", reply, message.waMessageId) }
+            .onFailure { log.error("Reply {} sent but not logged", wamid, it) }
     }
 }
 
