@@ -1,8 +1,5 @@
-# Profile for the eval harness (./eval/run). No interactive shell.
+# Profile for the eval harness (./eval/run). No web server, no database.
 spring:
-  shell:
-    interactive:
-      enabled: false
   main:
     web-application-type: none
 
@@ -10,8 +7,6 @@ logging:
   level:
     root: WARN
     com.orderassistant: INFO
-    # The idle non-interactive shell logs an error when it gets no command; harmless here.
-    org.springframework.shell: OFF
 
 eval:
   data: eval/synthetic
@@ -39,3 +34,14 @@ eval:
       listener-model: gemma4-e4b-8k:latest
       listener-hint: false
       extractor-model: qwen3-8b-8k:latest
+
+---
+# The eval needs no database.
+spring:
+  config:
+    activate:
+      on-profile: eval
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration

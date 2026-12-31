@@ -1,0 +1,96 @@
+package com.orderassistant.messaging
+
+import com.orderassistant.domain.Business
+import com.orderassistant.domain.Customer
+import com.orderassistant.domain.Direction
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.context.annotation.Profile
+import org.springframework.stereotype.Repository
+import java.util.UUID
+
+@Repository
+@Profile("!eval")
+class BusinessRepository(private val jdbc: JdbcClient) {
+
+    fun findByPhoneNumberId(phoneNumberId: String): Business? =
+        jdbc.sql("SELECT id, name, whatsapp_phone_number_id, currency FROM business WHERE whatsapp_phone_number_id = :p")
+            .param("p", phoneNumberId)
+            .query { rs, _ ->
+                Business(rs.getObject("id", UUID::class.java), rs.getString("name"), rs.getString("whatsapp_phone_number_id"), rs.getString("currency"))
+            }.optional().orElse(null)
+
+    /** Creates the business for a phone number id if missing; returns it either way. */
+    fun ensure(name: String, phoneNumberId: String): Business {
+        jdbc.sql("INSERT INTO business (id, name, whatsapp_phone_number_id) VALUES (:id, :n, :p) ON CONFLICT (whatsapp_phone_number_id) DO NOTHING")
+            .param("id", UUID.randomUUID()).param("n", name).param("p", phoneNumberId).update()
+        return findByPhoneNumberId(phoneNumberId)!!
+    }
+}
+
+@Repository
+@Profile("!eval")
+class CustomerRepository(private val jdbc: JdbcClient) {
+
+    /** Finds or creates the customer; refreshes phone and display name when WhatsApp sends newer values. */
+    fun upsert(businessId: UUID, waUserId: String, phone: String?, displayName: String?): Customer =
+        jdbc.sql(
+            """
+            INSERT INTO customer (id, business_id, wa_user_id, phone, display_name)
+            VALUES (:id, :b, :u, :phone, :name)
+            ON CONFLICT (business_id, wa_user_id) DO UPDATE
+              SET phone = COALESCE(EXCLUDED.phone, customer.phone),
+                  display_name = COALESCE(EXCLUDED.display_name, customer.display_name)
+            RETURNING id, business_id, wa_user_id, phone, display_name
+            """.trimIndent(),
+        ).param("id", UUID.randomUUID()).param("b", businessId).param("u", waUserId)
+            .param("phone", phone).param("name", displayName)
+            .query { rs, _ ->
+                Customer(
+                    rs.getObject("id", UUID::class.java), rs.getObject("business_id", UUID::class.java),
+                    rs.getString("wa_user_id"), rs.getString("phone"), rs.getString("display_name"),
+                )
+            }.single()
+}
+
+data class LoggedMessage(val id: UUID, val handled: Boolean)
+
+@Repository
+@Profile("!eval")
+class MessageLogRepository(private val jdbc: JdbcClient) {
+
+    /**
+     * P2.4: stores an inbound message once per WhatsApp message id.
+     * Returns the row (new or existing) and whether it was already handled.
+     */
+    fun recordInbound(
+        businessId: UUID, customerId: UUID, waMessageId: String, modality: String,
+        text: String?, replyTo: String?, payloadJson: String?,
+    ): LoggedMessage {
+        jdbc.sql(
+            """
+            INSERT INTO message_log (id, business_id, customer_id, direction, wa_message_id, modality, text, reply_to_wa_message_id, payload)
+            VALUES (:id, :b, :c, 'IN', :w, :m, :t, :r, CAST(:p AS jsonb))
+            ON CONFLICT (wa_message_id) WHERE direction = 'IN' DO NOTHING
+            """.trimIndent(),
+        ).param("id", UUID.randomUUID()).param("b", businessId).param("c", customerId).param("w", waMessageId)
+            .param("m", modality).param("t", text).param("r", replyTo).param("p", payloadJson).update()
+        return jdbc.sql("SELECT id, handled_at IS NOT NULL AS handled FROM message_log WHERE direction = 'IN' AND wa_message_id = :w")
+            .param("w", waMessageId)
+            .query { rs, _ -> LoggedMessage(rs.getObject("id", UUID::class.java), rs.getBoolean("handled")) }
+            .single()
+    }
+
+    fun markHandled(id: UUID) {
+        jdbc.sql("UPDATE message_log SET handled_at = now() WHERE id = :id").param("id", id).update()
+    }
+
+    fun recordOutbound(businessId: UUID, customerId: UUID?, waMessageId: String?, modality: String, text: String?, replyTo: String?) {
+        jdbc.sql(
+            """
+            INSERT INTO message_log (id, business_id, customer_id, direction, wa_message_id, modality, text, reply_to_wa_message_id)
+            VALUES (:id, :b, :c, :d, :w, :m, :t, :r)
+            """.trimIndent(),
+        ).param("id", UUID.randomUUID()).param("b", businessId).param("c", customerId).param("d", Direction.OUT.name)
+            .param("w", waMessageId).param("m", modality).param("t", text).param("r", replyTo).update()
+    }
+}

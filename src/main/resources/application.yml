@@ -4,6 +4,23 @@ server:
 spring:
   application:
     name: whatsapp-order-assistant
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5434/orderassistant}
+    username: ${POSTGRES_USER:orderassistant}
+    password: ${POSTGRES_PASSWORD:orderassistant}
+
+app:
+  whatsapp:
+    app-secret: ${WHATSAPP_APP_SECRET:}
+    verify-token: ${WHATSAPP_VERIFY_TOKEN:}
+    access-token: ${WHATSAPP_ACCESS_TOKEN:}
+    graph-api-version: ${WHATSAPP_GRAPH_API_VERSION:}
+    echo-enabled: ${WHATSAPP_ECHO_ENABLED:false}
+  webhooks:
+    poll-interval: 500ms
+    max-attempts: 5
+  dev:
+    seed-phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
 
 embabel:
   agent:

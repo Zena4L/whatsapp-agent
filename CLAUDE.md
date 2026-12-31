@@ -29,12 +29,14 @@ Base package: `com.orderassistant`.
 docker compose up -d                     # Postgres + pgvector on localhost:5434
 ./scripts/ollama-models.sh               # create/warm the 8k-context Ollama model aliases
 ./eval/run --eval.run=a,c                # voice/text eval harness (see eval/README.md)
-./mvnw test                              # unit tests
+./mvnw test                              # unit + integration tests (integration tests start Postgres via Testcontainers; Docker must be running)
 ./mvnw -q package -DskipTests            # build the jar
-java -jar target/whatsapp-order-assistant-0.1.0-SNAPSHOT.jar   # Embabel shell (interactive)
+java -jar target/whatsapp-order-assistant-0.1.0-SNAPSHOT.jar   # web app on :8081 (needs docker compose up; reads .env vars)
 ```
 
-In interactive mode the shell ignores program arguments; with the shell's interactive mode off (the `eval` profile) it treats them as shell commands. So pass settings as `-D` system properties (see `eval/run`), and to run a shell command from a script, pipe it in: `printf 'help\n' | java -jar target/...jar`.
+The app needs `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` to accept webhooks (it warns at startup if they're missing). `WHATSAPP_ECHO_ENABLED=true` turns on the Gate 2 echo reply.
+
+Code that needs the database must be `@Profile("!eval")`: the eval profile runs without a database.
 
 Local ports: app 8081, Postgres 5434 (8080 and 5433 are used by another project on this machine).
 

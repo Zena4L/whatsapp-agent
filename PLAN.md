@@ -101,20 +101,22 @@ Machine: macOS, Apple M4, 24 GB RAM. Keep loaded models ≈ 15 GB or less.
   - *2026-12-31, synthetic set (18 samples), after `CatalogResolver`: **(c) 94% (voice 9/10, text 8/8), voice p50 1.3 s**; (a) 83% (voice 8/10, text 7/8), voice p50 3.1 s (qwen3 extraction ~2.5 s vs gemma4 ~0.6 s). (a) via `/v1/audio/transcriptions`: 78%; (a) without vocabulary hint: 78%. (c)'s confidence separates right from wrong (17/17 correct at ≥ 0.6, the only failure below); (a)'s doesn't. Synthetic TTS voices, so not a verdict: re-run on real samples (P1.8).*
   - *Baseline before `CatalogResolver`: (a) 78%, (c) 78%. Main errors were the extractor converting sizes ("large" → XL) and quantities, not listening.*
 - [ ] **P1.8** Human collects ≥ 50 real voice notes (target 100) plus ≥ 50 real text orders; re-run; write `eval/REPORT.md` with the recommendation.
-- [ ] 🚦 **Gate 1:** order-level accuracy ≥ 85% for the best config (text and voice reported separately), or the human decides how to proceed.
+  - *Run each config ≥ 3 times and report the spread: on the synthetic set, (c) scored 94% then 89% with no code change (one borderline sample, v03, flipped).*
+- [x] 🚦 **Gate 1:** order-level accuracy ≥ 85% for the best config (text and voice reported separately), or the human decides how to proceed. *Human decision 2026-12-31: **provisional pass**, continue to Phase 2 and collect samples later. Working config: (c). P1.8 stays open; re-run on real samples **before starting Phase 4** and revisit the listener if voice (especially Twi) is below 85%.*
 
 ---
 
 ## Phase 2 — Core backend skeleton
 
 - [ ] **P2.0** (moved from P0.7) Meta setup per `docs/META_SETUP.md`: developer app, test number, permanent token, app secret; `hello_world` received on the human's phone. Needed only for Gate 2; P2.1–P2.7 can be built and tested against recorded webhook fixtures first.
-- [ ] **P2.1** Domain model + Flyway migrations: `Business`, `Customer` (keyed by WhatsApp business-scoped user ID, phone optional), `Product`, `Variant` (size/colour, stock), `Order`, `OrderItem`, `Payment`, `MessageLog`, `AudioAsset`.
-- [ ] **P2.2** `/webhooks/whatsapp`: GET verification handshake plus POST handler. Return 200 fast and hand off to an async queue (in-process first, outbox table).
-- [ ] **P2.3** Verify the webhook signature (`X-Hub-Signature-256`). Reject on mismatch. Tests.
-- [ ] **P2.4** Idempotency: de-duplicate on WhatsApp message ID (Meta retries webhooks).
-- [ ] **P2.5** `WhatsAppClient`: send text, interactive buttons and lists, templates, audio; upload and download media; typing indicator / mark-as-read. Typed errors, retries with backoff.
-- [ ] **P2.6** `InboundNormalizer`: text, audio, interactive (button/list replies), image (store for later), and `context.id` (reply-to) → `NormalizedMessage`.
-- [ ] **P2.7** Integration test with recorded webhook fixtures (text, voice note, button reply, reply-to-product-post).
+- [x] **P2.1** Domain model + Flyway migrations: `Business`, `Customer` (keyed by WhatsApp business-scoped user ID, phone optional), `Product`, `Variant` (size/colour, stock), `Order`, `OrderItem`, `Payment`, `MessageLog`, `AudioAsset`.
+- [x] **P2.2** `/webhooks/whatsapp`: GET verification handshake plus POST handler. Return 200 fast and hand off to an async queue (in-process first, outbox table).
+- [x] **P2.3** Verify the webhook signature (`X-Hub-Signature-256`). Reject on mismatch. Tests.
+- [x] **P2.4** Idempotency: de-duplicate on WhatsApp message ID (Meta retries webhooks).
+- [x] **P2.5** `WhatsAppClient`: send text, interactive buttons and lists, templates, audio; upload and download media; typing indicator / mark-as-read. Typed errors, retries with backoff.
+- [x] **P2.6** `InboundNormalizer`: text, audio, interactive (button/list replies), image (store for later), and `context.id` (reply-to) → `NormalizedMessage`.
+- [x] **P2.7** Integration test with recorded webhook fixtures (text, voice note, button reply, reply-to-product-post).
+  - *Done 2026-12-31: fixtures hand-written from Meta's documented format (no Meta account yet); replace with real deliveries at P2.0. `WebhookIntegrationTest` runs the app against Postgres (Testcontainers, pgvector image) and a fake Graph API: handshake, signature rejection, store → process → log → echo, duplicate delivery logged/echoed once, failed reply retried then not repeated, status updates and unknown numbers ignored. 51 tests total. Also smoke-tested the real app against Docker Postgres (migration, handshake, signed/unsigned POST).*
 - [ ] 🚦 **Gate 2:** a text sent to the test number is logged, de-duplicated and echoed back.
 
 ---
@@ -226,4 +228,10 @@ Machine: macOS, Apple M4, 24 GB RAM. Keep loaded models ≈ 15 GB or less.
 | 2026-12-31 | Scoring: order-level = intent + items (product, variant, size, qty); location field-level only; delivery time not scored | Time is free text ("tomorrow afternoon") and needs a date resolver before it can be scored fairly |
 | 2026-12-31 | Removed the template's demo agent and shell commands | Gate 0 passed; keeps the codebase to project code |
 | 2026-12-31 | Drop eval config (b) `gemma4:e2b` | Its purpose was speed/memory, already solved: (c) replies in 1.3 s and the 8k aliases stopped evictions. A smaller model would likely be worse on accents and Twi. Revisit only if real samples show e4b too slow or heavy |
+| 2026-12-31 | Gate 1 passed provisionally (human); Phase 2 starts before real samples | Phase 2 (webhook, DB, idempotency, client) is needed whatever the voice results; real-sample eval must happen before Phase 4 |
+| 2026-12-31 | Database access with Spring `JdbcClient` + plain SQL (Flyway), not JPA | Every query visible and easy to scope by `business_id` (P7.1); no JPA plugins for Kotlin data classes |
+| 2026-12-31 | Webhooks: store raw payload in `webhook_event`, reply 200, process with an in-process poller | Meta retries slow webhooks; DB-backed inbox survives restarts (P2.2) |
+| 2026-12-31 | Inbound messages unique on wamid; `handled_at` marks success, so a failed handler is retried but a finished message never re-runs | At-least-once handling without duplicate replies (P2.4) |
+| 2026-12-31 | Customer key = business-scoped user id if Meta sends one (`user_id` / `from_user_id`), else `wa_id`; phone optional | PLAN P2.1; exact field names unconfirmed until real deliveries (P2.0) |
+| 2026-12-31 | Removed `embabel-agent-starter-shell`; the app is a web service (port 8081) | An interactive console doesn't belong in a server/container; eval runs via its own profile |
 | | | |

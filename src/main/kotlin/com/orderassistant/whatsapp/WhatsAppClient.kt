@@ -1,0 +1,213 @@
+package com.orderassistant.whatsapp
+
+import org.slf4j.LoggerFactory
+import tools.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.readValue
+import java.io.IOException
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
+import java.util.UUID
+
+data class ReplyButton(val id: String, val title: String)
+data class ListRow(val id: String, val title: String, val description: String? = null)
+data class ListSection(val title: String, val rows: List<ListRow>)
+
+/** Thrown when the Graph API rejects a call. [retryable] errors were retried before this was thrown. */
+class WhatsAppApiException(
+    message: String,
+    val httpStatus: Int,
+    val errorCode: Int?,
+    val retryable: Boolean,
+) : RuntimeException(message)
+
+/**
+ * P2.5: WhatsApp Cloud API client: send text, buttons, lists, templates and audio; upload/download media;
+ * mark as read with typing indicator. Retries 429/5xx/network errors with exponential backoff.
+ */
+class WhatsAppClient(
+    private val props: WhatsAppProperties,
+    private val http: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
+    private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
+    private val mapper = jacksonObjectMapper()
+
+    /** Returns the wamid of the sent message. */
+    fun sendText(phoneNumberId: String, to: String, body: String, replyTo: String? = null): String =
+        sendMessage(phoneNumberId, to, "text", mapOf("body" to body, "preview_url" to false), replyTo)
+
+    fun sendButtons(phoneNumberId: String, to: String, body: String, buttons: List<ReplyButton>): String {
+        require(buttons.size in 1..3) { "WhatsApp allows 1-3 reply buttons" }
+        require(buttons.all { it.title.length <= 20 }) { "Button titles are limited to 20 characters" }
+        return sendMessage(
+            phoneNumberId, to, "interactive",
+            mapOf(
+                "type" to "button",
+                "body" to mapOf("text" to body),
+                "action" to mapOf("buttons" to buttons.map { mapOf("type" to "reply", "reply" to mapOf("id" to it.id, "title" to it.title)) }),
+            ),
+        )
+    }
+
+    fun sendList(phoneNumberId: String, to: String, body: String, buttonLabel: String, sections: List<ListSection>): String {
+        require(sections.sumOf { it.rows.size } in 1..10) { "WhatsApp lists allow 1-10 rows" }
+        return sendMessage(
+            phoneNumberId, to, "interactive",
+            mapOf(
+                "type" to "list",
+                "body" to mapOf("text" to body),
+                "action" to mapOf(
+                    "button" to buttonLabel,
+                    "sections" to sections.map { s ->
+                        mapOf("title" to s.title, "rows" to s.rows.map { r ->
+                            buildMap { put("id", r.id); put("title", r.title); r.description?.let { put("description", it) } }
+                        })
+                    },
+                ),
+            ),
+        )
+    }
+
+    fun sendTemplate(phoneNumberId: String, to: String, name: String, languageCode: String, components: List<Map<String, Any?>> = emptyList()): String =
+        sendMessage(
+            phoneNumberId, to, "template",
+            buildMap {
+                put("name", name); put("language", mapOf("code" to languageCode))
+                if (components.isNotEmpty()) put("components", components)
+            },
+        )
+
+    /** Sends uploaded audio. For a voice-note bubble the media must be Ogg/Opus mono (P4.6). */
+    fun sendAudio(phoneNumberId: String, to: String, mediaId: String): String =
+        sendMessage(phoneNumberId, to, "audio", mapOf("id" to mediaId))
+
+    /** Marks a message read and shows the typing indicator (P4.3). */
+    fun markReadWithTyping(phoneNumberId: String, waMessageId: String) {
+        post(
+            url("$phoneNumberId/messages"),
+            mapOf(
+                "messaging_product" to "whatsapp", "status" to "read", "message_id" to waMessageId,
+                "typing_indicator" to mapOf("type" to "text"),
+            ),
+        )
+    }
+
+    /** Uploads media and returns its media id. */
+    fun uploadMedia(phoneNumberId: String, bytes: ByteArray, mimeType: String, filename: String): String {
+        val boundary = "----oa" + UUID.randomUUID()
+        val parts = listOf(
+            part(boundary, "messaging_product", "whatsapp"),
+            part(boundary, "type", mimeType),
+            ("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$filename\"\r\n" +
+                "Content-Type: $mimeType\r\n\r\n").toByteArray() + bytes + "\r\n".toByteArray(),
+            "--$boundary--\r\n".toByteArray(),
+        )
+        val response = execute {
+            authorized(HttpRequest.newBuilder(url("$phoneNumberId/media")))
+                .header("Content-Type", "multipart/form-data; boundary=$boundary")
+                .POST(HttpRequest.BodyPublishers.ofByteArrays(parts)).build()
+        }
+        return mapper.readValue<IdResponse>(response.body()).id
+    }
+
+    /** Downloads media by id: first resolves the short-lived URL, then fetches it with the token. */
+    fun downloadMedia(mediaId: String): DownloadedMedia {
+        val meta = mapper.readValue<MediaUrlResponse>(
+            execute { authorized(HttpRequest.newBuilder(url(mediaId))).GET().build() }.body(),
+        )
+        val bytes = executeBytes { authorized(HttpRequest.newBuilder(URI.create(meta.url))).GET().build() }
+        return DownloadedMedia(bytes, meta.mimeType, meta.sha256)
+    }
+
+    private fun sendMessage(phoneNumberId: String, to: String, type: String, content: Map<String, Any?>, replyTo: String? = null): String {
+        val body = buildMap<String, Any?> {
+            put("messaging_product", "whatsapp")
+            put("recipient_type", "individual")
+            put("to", to)
+            put("type", type)
+            put(type, content)
+            replyTo?.let { put("context", mapOf("message_id" to it)) }
+        }
+        val response = mapper.readValue<SendResponse>(post(url("$phoneNumberId/messages"), body).body())
+        return response.messages.firstOrNull()?.id ?: throw WhatsAppApiException("No message id in response", 200, null, false)
+    }
+
+    private fun post(uri: URI, body: Any): HttpResponse<String> = execute {
+        authorized(HttpRequest.newBuilder(uri))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build()
+    }
+
+    private fun url(path: String): URI {
+        check(props.graphApiVersion.isNotBlank()) { "app.whatsapp.graph-api-version is not set (WHATSAPP_GRAPH_API_VERSION)" }
+        return URI.create("${props.graphBaseUrl.trimEnd('/')}/${props.graphApiVersion}/$path")
+    }
+
+    private fun authorized(builder: HttpRequest.Builder): HttpRequest.Builder {
+        check(props.accessToken.isNotBlank()) { "app.whatsapp.access-token is not set (WHATSAPP_ACCESS_TOKEN)" }
+        return builder.timeout(props.requestTimeout).header("Authorization", "Bearer ${props.accessToken}")
+    }
+
+    private fun execute(request: () -> HttpRequest): HttpResponse<String> =
+        withRetry { http.send(request(), HttpResponse.BodyHandlers.ofString()).also { check(it.statusCode(), it.body()) } }
+
+    private fun executeBytes(request: () -> HttpRequest): ByteArray =
+        withRetry {
+            val r = http.send(request(), HttpResponse.BodyHandlers.ofByteArray())
+            check(r.statusCode(), String(r.body().take(500).toByteArray()))
+            r.body()
+        }
+
+    private fun <T> withRetry(call: () -> T): T {
+        var attempt = 1
+        var backoff = props.initialBackoff.toMillis()
+        while (true) {
+            try {
+                return call()
+            } catch (e: Exception) {
+                val retryable = (e is WhatsAppApiException && e.retryable) || e is IOException
+                if (!retryable || attempt >= props.maxAttempts) throw e
+                log.warn("WhatsApp call failed (attempt {}/{}), retrying in {} ms: {}", attempt, props.maxAttempts, backoff, e.message)
+                sleeper(backoff)
+                backoff *= 2
+                attempt++
+            }
+        }
+    }
+
+    private fun check(status: Int, body: String) {
+        if (status in 200..299) return
+        val error = runCatching { mapper.readValue<GraphErrorResponse>(body).error }.getOrNull()
+        // 130429 = throughput limit; 131048/131056 = spam/pair rate limits (back off)
+        val rateLimited = status == 429 || error?.code in setOf(4, 80007, 130429, 131048, 131056)
+        throw WhatsAppApiException(
+            "Graph API $status: ${error?.message ?: body.take(300)} (code ${error?.code}, trace ${error?.fbtraceId})",
+            status, error?.code, retryable = rateLimited || status >= 500,
+        )
+    }
+
+    private fun part(boundary: String, name: String, value: String) =
+        "--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n".toByteArray()
+}
+
+data class DownloadedMedia(val bytes: ByteArray, val mimeType: String?, val sha256: String?)
+
+internal data class SentMessage(val id: String = "")
+internal data class SendResponse(val messages: List<SentMessage> = emptyList())
+internal data class IdResponse(val id: String = "")
+internal data class MediaUrlResponse(
+    val url: String = "",
+    @param:com.fasterxml.jackson.annotation.JsonProperty("mime_type") val mimeType: String? = null,
+    val sha256: String? = null,
+)
+internal data class GraphError(
+    val message: String? = null,
+    val type: String? = null,
+    val code: Int? = null,
+    @param:com.fasterxml.jackson.annotation.JsonProperty("error_subcode") val errorSubcode: Int? = null,
+    @param:com.fasterxml.jackson.annotation.JsonProperty("fbtrace_id") val fbtraceId: String? = null,
+)
+internal data class GraphErrorResponse(val error: GraphError? = null)

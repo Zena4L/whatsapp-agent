@@ -1,0 +1,22 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [{
+    "id": "WABA_ID",
+    "changes": [{
+      "field": "messages",
+      "value": {
+        "messaging_product": "whatsapp",
+        "metadata": { "display_phone_number": "15550001111", "phone_number_id": "PHONE_NUMBER_ID" },
+        "contacts": [{ "profile": { "name": "Efua" }, "wa_id": "233200000003" }],
+        "messages": [{
+          "context": { "from": "15550001111", "id": "wamid.PRODUCT_POST001" },
+          "from": "233200000003",
+          "id": "wamid.REPLY001",
+          "timestamp": "1798675380",
+          "type": "text",
+          "text": { "body": "I want this one in size 39" }
+        }]
+      }
+    }]
+  }]
+}
