@@ -18,15 +18,14 @@ From `github.com/embabel/kotlin-agent-template` `pom.xml`:
 
 | Tool | Version | Notes |
 |---|---|---|
-| JDK 21 | openjdk@21 (Homebrew) | Use for this project. The system default is JDK 26, which is newer than the template's Kotlin 2.1.10 supports. Set `JAVA_HOME=$(brew --prefix openjdk@21)` |
-| JDK (default) | OpenJDK 26.0.2 | Not used for this project |
+| JDK | Temurin 26.0.2 | Used for this project, compiling to Java 21 bytecode. JDK 21 not installed; only add it if the P0.5 build fails on 26 |
 | Maven | 3.10.2 | |
 | Gradle | not installed | Not needed (template uses Maven) |
 | Docker | 29.8.2 | |
 | Docker Compose | v5.5.0 | |
 | ffmpeg | 9.1 | Ogg/Opus → 16 kHz mono WAV |
 | gh | 2.106.1 | |
-| cloudflared | (Homebrew) | Tunnel for Meta webhooks |
+| cloudflared | 2026.12.2 (Homebrew) | Tunnel for Meta webhooks |
 | ngrok | not installed | cloudflared chosen instead |
 | Ollama | 0.40.26 | |
 | psql | not installed | Use `docker compose exec postgres psql` |
@@ -41,9 +40,3 @@ From `github.com/embabel/kotlin-agent-template` `pom.xml`:
 | `gemma4:e4b` | **not pulled yet** (P0.4) |
 
 `OLLAMA_KEEP_ALIVE` and `OLLAMA_MAX_LOADED_MODELS` are not set yet (P0.4).
-
-## JDK 21 for this project
-
-```bash
-export JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home"
-```

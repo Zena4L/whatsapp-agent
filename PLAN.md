@@ -65,10 +65,10 @@ Machine: macOS, Apple M4, 24 GB RAM. Keep loaded models ≈ 15 GB or less.
   - If none exists (none was found as of 2026-12-30), go to P0.2.
   - *Done 2026-12-31: no official skill. `embabel/embabel-agent` has an `embabel-agent-skills` runtime module (lets agents load skills), not a coding-agent skill. Third-party skills exist in `iromu/awesome-qwen`; not used.*
 - [x] **P0.2** (only if P0.1 found nothing) Create a project skill at `.claude/skills/embabel/SKILL.md`, written from the official docs at https://hub.embabel.com: chatbots (`Chatbot`, `ChatSession`, `AgentProcessChatbot.utilityFromPlatform`, `contextId`/`conversationId`), `@Action`/`@EmbabelComponent`/triggers/`canRerun`, `@Cost`, `createObject`, `ToolishRag` + `PropertyFilter`, guardrails (`UserInputGuardRail`, `AssistantMessageGuardRail`), LLM roles config, Ollama config, testing. Keep it under ~400 lines and put longer material in `references/`. Cite doc URLs in the skill.
-- [ ] **P0.3** Install and check tools: JDK (version required by the template), Maven or Gradle, Docker, `ffmpeg`, `gh`, cloudflared or ngrok. Record versions in `docs/SETUP.md`.
+- [x] **P0.3** Install and check tools: JDK (version required by the template), Maven or Gradle, Docker, `ffmpeg`, `gh`, cloudflared or ngrok. Record versions in `docs/SETUP.md`.
 - [ ] **P0.4** Ollama: `ollama pull qwen3:8b gemma4:e4b embeddinggemma`. Set `OLLAMA_KEEP_ALIVE=30m` and `OLLAMA_MAX_LOADED_MODELS=3`. Smoke-test chat, tool calling and `/v1/audio/transcriptions` with a sample WAV.
   - If Ollama's audio endpoint doesn't work, install **whisper.cpp** (`brew install whisper-cpp` + a multilingual model) as the fallback `Listener`, so Phase 1 isn't blocked. Log which path was taken.
-- [ ] **P0.5** Create the project from the **Embabel Kotlin agent template**. Run its example agent against Ollama to prove the setup.
+- [ ] **P0.5** Create the project from the **Embabel Kotlin agent template**. Run its example agent against Ollama to prove the setup. Build on JDK 26 with `jvmTarget`/`release` 21; if Kotlin fails on JDK 26, first try Kotlin 2.2.x, then fall back to JDK 21.
 - [ ] **P0.6** `docker-compose.yml` with Postgres + pgvector (and Langfuse optional). `.env.example` listing every needed variable.
 - [ ] **P0.7** Meta setup: developer app, WhatsApp product, **test number**, permanent system-user token, webhook verify token. Write the steps in `docs/META_SETUP.md`. Don't register any real seller number yet.
 - [ ] **P0.8** Add `CLAUDE.md` (or `AGENTS.md`) pointing to this plan, the Embabel skill, coding conventions and the run/test commands.
@@ -203,5 +203,5 @@ Machine: macOS, Apple M4, 24 GB RAM. Keep loaded models ≈ 15 GB or less.
 | 2026-12-31 | Plan review: added whisper.cpp fallback (P0.4/P1.3), confidence definition (P1.4a), per-stage latency (P1.5/P1.6), early data collection (P0.9), part-payment rules (P5.2a) | Close gaps found before starting |
 | 2026-12-31 | No official Embabel coding skill → wrote `.claude/skills/embabel/` from v1.5.6 docs + source | P0.1 found none; pinned to the template's Embabel version |
 | 2026-12-31 | Don't use `embabel-agent-capabilities` `Transcription` for the Listener (for now) | Needs Java 22+ (template is 21), WAV only, example model English-only; our `Listener` calls Ollama / whisper.cpp directly |
-| 2026-12-31 | Use JDK 21 (Homebrew `openjdk@21`) for this project, not the system JDK 26 | Template targets Java 21 / Kotlin 2.1.10 |
+| 2026-12-31 | Build with the installed JDK 26 (Temurin 26.0.2), targeting Java 21 bytecode; install JDK 21 only if the P0.5 build fails | Avoid a second JDK unless it's needed. Risk: template's Kotlin 2.1.10 may not run on JDK 26, so bump to Kotlin 2.2.x (what Embabel 1.5.6 builds with) if it fails |
 | | | |
