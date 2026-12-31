@@ -1,0 +1,92 @@
+# Manual testing (no Meta account needed)
+
+You chat with the app from your terminal as if you were a WhatsApp customer. `scripts/dev-chat.py` plays Meta's part: it sends your messages to the app as signed webhooks and runs a fake Graph API that catches the app's replies. Nothing reaches real WhatsApp numbers. When Meta setup (P2.0) is done, the same flows can be tried from a real phone.
+
+## 1. Start the dependencies
+
+```bash
+docker compose up -d
+```
+
+```bash
+./scripts/ollama-models.sh
+```
+
+## 2. Start the app (terminal 1)
+
+```bash
+./scripts/dev-chat-app.sh
+```
+
+This builds the jar if the source changed, then starts the app on :8081 with the agent on. It sends replies to the fake Graph API on :8099 and uses the `-8k` model aliases. The first run seeds a dev shop from `eval/catalog.json`: 6 products, 5 in stock per variant, and a GHS 25 delivery fee. Wait for `Started OrderAssistantApplicationKt`.
+
+The WhatsApp settings it uses are fixed, dev-only values. They override `.env`, so your real Meta values are never used.
+
+## 3. Chat (terminal 2)
+
+```bash
+python3 scripts/dev-chat.py
+```
+
+Type messages. When the shop sends buttons or a list, its options are numbered, so type the number to tap one. `/new` makes you a new customer with a fresh conversation, and `/quit` exits. Replies take a few seconds to tens of seconds, because the models run locally.
+
+## What to try
+
+| Try | Expected |
+|---|---|
+| `hello` | Greeting that names the shop and what it can do |
+| `how much are the air sneakers?` | GHS 350, with colours and sizes from the DB |
+| `do you deliver to Kasoa?` | An answer based on the delivery areas |
+| `I want 2 black air sneakers size 42, deliver to Madina` | Order summary: GHS 700 + GHS 25 delivery = GHS 725, with Confirm / Change buttons |
+| `I want sneakers` | A follow-up question for what's missing (colour, size, area), often as a list |
+| Tap **Yes, confirm** (or type `yes`) | Confirmed, with the total; stock is reserved |
+| `make it 3 instead` before confirming | A new summary; the old proposal is cancelled |
+| `when will my order come?` | Status read from the DB ("confirmed, waiting for payment") |
+| `I want to talk to a person` | Hand-off message |
+| `write me a poem` | Polite redirect back to the shop |
+| Twi or Pidgin, e.g. `me pɛ sneakers black 2` | Understood like English |
+| `I want 10 bob wigs natural black, deliver to Kasoa` | Asks the size, then says only 5 are left |
+
+Known gaps at this stage:
+- Voice notes get a "please type" reply. They're handled from Phase 4, and `dev-chat` only sends text anyway.
+- Payment links are not built yet (Phase 5).
+
+Run one app per database. Two apps on the same database share its message queue, so either one can pick up a message and the reply goes to that app's fake Graph API.
+
+## Check the database
+
+```bash
+docker compose exec postgres psql -U orderassistant -d orderassistant
+```
+
+```sql
+-- latest orders
+SELECT status, total_minor / 100.0 AS total_ghs, delivery_fee_minor / 100.0 AS fee_ghs, created_at
+FROM customer_order ORDER BY created_at DESC LIMIT 5;
+
+-- reserved stock in the dev shop
+SELECT p.name, v.colour, v.size, v.stock, v.reserved
+FROM variant v JOIN product p ON p.id = v.product_id JOIN business b ON b.id = v.business_id
+WHERE b.whatsapp_phone_number_id = 'DEV_PNID' AND v.reserved > 0;
+
+-- the conversation as stored
+SELECT direction, text, sent_at FROM message_log ORDER BY sent_at DESC LIMIT 10;
+```
+
+## Variations
+
+- **Echo mode (Gate 2 check):** `AGENT_ENABLED=false WHATSAPP_ECHO_ENABLED=true ./scripts/dev-chat-app.sh`. Every message comes back as "You said: ...".
+- **Other models:** `LLM_CHEAPEST_MODEL=qwen3-8b-8k:latest ./scripts/dev-chat-app.sh`.
+- **Start the shop over:** the catalog is seeded only when the dev shop has no products, so stock and orders carry over between runs. To reset everything, run `docker compose down -v && docker compose up -d`. This wipes the whole local database.
+
+## Automated checks
+
+```bash
+./mvnw test
+```
+
+```bash
+./eval/run --eval.run=a,c
+```
+
+`./mvnw test` runs the unit and integration tests (needs Docker). The eval scores intent extraction on the synthetic set; see `eval/README.md`.

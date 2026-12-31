@@ -32,6 +32,8 @@ docker compose up -d                     # Postgres + pgvector on localhost:5434
 ./mvnw test                              # unit + integration tests (integration tests start Postgres via Testcontainers; Docker must be running)
 ./mvnw -q package -DskipTests            # build the jar
 ./scripts/run-app.sh                     # web app on :8081 (needs docker compose up); builds if stale, loads .env
+./scripts/dev-chat-app.sh                # app for local chat testing (agent on, fake Graph API); then:
+python3 scripts/dev-chat.py              # chat as a customer from the terminal (docs/MANUAL_TESTING.md)
 ```
 
 Spring Boot does not read `.env` itself: `scripts/run-app.sh` sources it, or export the variables. The app needs `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` to accept webhooks (it warns at startup if they're missing). `WHATSAPP_ECHO_ENABLED=true` turns on the Gate 2 echo reply; `AGENT_ENABLED=true` replies with the Embabel agent instead (Phase 3), and `DEV_SEED_CATALOG=eval/catalog.json` fills the dev shop with sample products.
