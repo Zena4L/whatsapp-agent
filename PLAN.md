@@ -1,0 +1,207 @@
+# PLAN.md — WhatsApp Order Assistant for Social Sellers
+
+> **Instructions for the coding agent (read first, every session)**
+>
+> 1. Work **one phase at a time**, top to bottom. Do not start a phase until the previous phase's **Gate** is checked.
+> 2. When a task is done *and verified* (tests pass / command runs / output inspected), change `- [ ]` to `- [x]` in this file.
+> 3. **Gates** (🚦) need the human's sign-off. Stop, summarise results, and wait. Never tick a gate yourself.
+> 4. Log every non-obvious choice in the **Decision Log** at the bottom (date, decision, why).
+> 5. Never commit secrets (`.env`, API keys, Meta tokens, payment keys). Keep `.env.example` up to date instead.
+> 6. Ask before anything that touches real customers, real money or Meta production settings (sending to real numbers, payment live mode, template submission, number registration).
+> 7. If a task turns out wrong or unnecessary, don't delete it: strike it through (`~~task~~`) and add a note.
+> 8. Prefer small commits with messages that reference the task, e.g. `P2.3: webhook signature verification`.
+
+---
+
+## 1. Goals
+
+**Product goal:** Help social sellers in Ghana who sell through WhatsApp groups stop losing orders and money. An AI assistant on their WhatsApp number understands customer **text and voice notes**, turns them into structured, confirmed orders, tracks stock and payments, and gives the seller a clear daily picture, **without changing how they sell**.
+
+**Success metrics (pilot):**
+- ≥ 85% of real orders (text + voice) extracted correctly *before* customer confirmation; ≥ 98% correct after confirmation
+- Median reply time to a voice note ≤ 6 s
+- Zero orders lost or double-counted during a 2-week pilot
+- Each pilot seller saves ≥ 30 min/day on order admin (self-reported)
+- ≥ 2 of 3 pilot sellers keep using it after the pilot and say they would pay
+
+**Non-goals (do not build):**
+- Live voice calls
+- Bots inside existing WhatsApp groups, or any unofficial WhatsApp library (Baileys, whatsapp-web.js, etc.): the number is the seller's business, so ban risk is unacceptable
+- A general-purpose chatbot (breaks WhatsApp's AI policy). The agent stays strictly on the shop.
+- A website or storefront builder
+- Letting the LLM decide prices, stock or "paid" status. These always come from the database or payment webhooks.
+
+**Core principles:**
+- Everything inbound (text or voice) becomes one `NormalizedMessage`, so agent logic doesn't care which it was
+- **Confirm before acting**: every order is shown back to the customer with Yes/Change buttons
+- Ask only about the unclear part; never ask the customer to resend a whole voice note
+- Swappable providers: `Listener` (speech), LLM roles, payment provider. Local in dev, hosted in prod, by config only.
+
+---
+
+## 2. Tech stack
+
+| Layer | Choice |
+|---|---|
+| Language / framework | Kotlin + Spring Boot, versions from the official Embabel Kotlin template |
+| Agent framework | Embabel Agent (`com.embabel.agent`), utility-planned `AgentProcessChatbot` |
+| Local LLMs (dev) | Ollama: `qwen3:8b` (understanding + tools), `gemma4:e4b` (audio listening), `embeddinggemma` (embeddings) |
+| Speech (dev) | Ollama `/v1/audio/transcriptions` (WAV in), using `ffmpeg` to convert Ogg/Opus → 16 kHz mono WAV |
+| Database | PostgreSQL + pgvector, Flyway migrations |
+| Messaging | WhatsApp Cloud API (test number first; Coexistence for pilot sellers) |
+| Payments | Paystack or Moolre payment links + webhooks (decide in Phase 5) |
+| Local tunnel | cloudflared or ngrok, for Meta webhooks to reach localhost |
+| Observability | Embabel tracing → Langfuse (or Zipkin) |
+
+Machine: macOS, Apple M4, 24 GB RAM. Keep loaded models ≈ 15 GB or less.
+
+---
+
+## Phase 0 — Environment and agent setup
+
+- [x] **P0.1** Check for an official Embabel skill for coding agents:
+  - Run `gh skill search embabel` (GitHub CLI ≥ v2.90) and `npx skills add embabel/embabel-agent --list`. Also look for a `skills/` or `.claude/skills/` folder in the `github.com/embabel` repos.
+  - If an **official** skill exists (published under the `embabel` GitHub org), install it for this project (`gh skill install <repo> <skill> --agent claude-code`, or `npx skills add ...`) and note it in the Decision Log.
+  - If none exists (none was found as of 2026-12-30), go to P0.2.
+  - *Done 2026-12-31: no official skill. `embabel/embabel-agent` has an `embabel-agent-skills` runtime module (lets agents load skills), not a coding-agent skill. Third-party skills exist in `iromu/awesome-qwen`; not used.*
+- [x] **P0.2** (only if P0.1 found nothing) Create a project skill at `.claude/skills/embabel/SKILL.md`, written from the official docs at https://hub.embabel.com: chatbots (`Chatbot`, `ChatSession`, `AgentProcessChatbot.utilityFromPlatform`, `contextId`/`conversationId`), `@Action`/`@EmbabelComponent`/triggers/`canRerun`, `@Cost`, `createObject`, `ToolishRag` + `PropertyFilter`, guardrails (`UserInputGuardRail`, `AssistantMessageGuardRail`), LLM roles config, Ollama config, testing. Keep it under ~400 lines and put longer material in `references/`. Cite doc URLs in the skill.
+- [ ] **P0.3** Install and check tools: JDK (version required by the template), Maven or Gradle, Docker, `ffmpeg`, `gh`, cloudflared or ngrok. Record versions in `docs/SETUP.md`.
+- [ ] **P0.4** Ollama: `ollama pull qwen3:8b gemma4:e4b embeddinggemma`. Set `OLLAMA_KEEP_ALIVE=30m` and `OLLAMA_MAX_LOADED_MODELS=3`. Smoke-test chat, tool calling and `/v1/audio/transcriptions` with a sample WAV.
+  - If Ollama's audio endpoint doesn't work, install **whisper.cpp** (`brew install whisper-cpp` + a multilingual model) as the fallback `Listener`, so Phase 1 isn't blocked. Log which path was taken.
+- [ ] **P0.5** Create the project from the **Embabel Kotlin agent template**. Run its example agent against Ollama to prove the setup.
+- [ ] **P0.6** `docker-compose.yml` with Postgres + pgvector (and Langfuse optional). `.env.example` listing every needed variable.
+- [ ] **P0.7** Meta setup: developer app, WhatsApp product, **test number**, permanent system-user token, webhook verify token. Write the steps in `docs/META_SETUP.md`. Don't register any real seller number yet.
+- [ ] **P0.8** Add `CLAUDE.md` (or `AGENTS.md`) pointing to this plan, the Embabel skill, coding conventions and the run/test commands.
+- [ ] **P0.9** Start voice-note collection early (human): consent wording from `eval/README.md` (draft it now), target ≥ 50 voice + ≥ 50 text orders by the end of Phase 1. P1.8 depends on it.
+- [ ] 🚦 **Gate 0:** human confirms the environment works end to end (template agent runs on Ollama; test number can send a hello-world message).
+
+---
+
+## Phase 1 — Voice-note evaluation harness (prove the riskiest assumption first)
+
+*Why first:* if the system can't reliably understand mixed English/Twi voice notes, nothing else matters.
+
+- [ ] **P1.1** Define the dataset format: `eval/data/<id>/{audio.ogg, meta.json}`, where `meta.json` = expected intent, items (product, variant, size, qty), delivery location/time, and language mix. Add `eval/README.md` explaining how to collect samples **with consent**.
+- [ ] **P1.2** Add a small sample catalog (`eval/catalog.json`) matching the products in the samples.
+- [ ] **P1.3** Implement the `Listener` interface and `OllamaAudioListener` (ffmpeg Ogg→WAV 16 kHz mono, then `/v1/audio/transcriptions`, with model and language/prompt hints configurable). Add `WhisperCppListener` as the fallback implementation behind the same interface.
+- [ ] **P1.4** Implement `IntentExtractor` (Embabel `createObject` → `CustomerIntent` data class, JSON-schema output, catalog in context, thinking off, temperature 0).
+- [ ] **P1.4a** Define the **confidence score** (speech models don't return one). Combine: (1) missing or uncatalogued required fields (product/variant/qty) lower it; (2) extractor's self-rated confidence; (3) optional agreement between two listener runs. Output a 0–1 `confidence` on `CustomerIntent`. The eval scores how well it predicts correctness (P1.6).
+- [ ] **P1.5** CLI runner `./eval/run` that loops over samples × listener configs × extractor models and writes `eval/results/<timestamp>.csv` + a markdown summary: transcript, extracted intent, field-level correctness, confidence, and latency **per stage** (ffmpeg, listen, extract, total).
+- [ ] **P1.6** Scoring: order-level accuracy (all key fields right), field-level accuracy, p50/p95 latency per stage, and confidence calibration (accuracy in each band < 0.3 / 0.3–0.6 / ≥ 0.6). Unit-test the scorer.
+- [ ] **P1.7** Run configs: (a) `gemma4:e4b` listen + `qwen3:8b` extract; (b) `gemma4:e2b` listen + `qwen3:8b`; (c) `gemma4:e4b` doing both. Optional: (d) one hosted model as a ceiling reference, only if a key is available.
+- [ ] **P1.8** Human collects ≥ 50 real voice notes (target 100) plus ≥ 50 real text orders; re-run; write `eval/REPORT.md` with the recommendation.
+- [ ] 🚦 **Gate 1:** order-level accuracy ≥ 85% for the best config (text and voice reported separately), or the human decides how to proceed.
+
+---
+
+## Phase 2 — Core backend skeleton
+
+- [ ] **P2.1** Domain model + Flyway migrations: `Business`, `Customer` (keyed by WhatsApp business-scoped user ID, phone optional), `Product`, `Variant` (size/colour, stock), `Order`, `OrderItem`, `Payment`, `MessageLog`, `AudioAsset`.
+- [ ] **P2.2** `/webhooks/whatsapp`: GET verification handshake plus POST handler. Return 200 fast and hand off to an async queue (in-process first, outbox table).
+- [ ] **P2.3** Verify the webhook signature (`X-Hub-Signature-256`). Reject on mismatch. Tests.
+- [ ] **P2.4** Idempotency: de-duplicate on WhatsApp message ID (Meta retries webhooks).
+- [ ] **P2.5** `WhatsAppClient`: send text, interactive buttons and lists, templates, audio; upload and download media; typing indicator / mark-as-read. Typed errors, retries with backoff.
+- [ ] **P2.6** `InboundNormalizer`: text, audio, interactive (button/list replies), image (store for later), and `context.id` (reply-to) → `NormalizedMessage`.
+- [ ] **P2.7** Integration test with recorded webhook fixtures (text, voice note, button reply, reply-to-product-post).
+- [ ] 🚦 **Gate 2:** a text sent to the test number is logged, de-duplicated and echoed back.
+
+---
+
+## Phase 3 — Agent brain (Embabel)
+
+- [ ] **P3.1** Session routing: `contextId = businessId`, `conversationId = businessId:customerId`. Conversation storage persisted (not in-memory).
+  - ⚠️ From P0.2 (see `.claude/skills/embabel/references/gaps.md`): Postgres chat persistence exists only in `embabel-chat-store` 0.7.0-SNAPSHOT (0.6.0 = Neo4j/Memgraph/FalkorDB). The store wants opaque UUIDv7 session IDs, and `findSession` looks up the agent-process ID, not our conversation ID → keep a `conversation_session` mapping table (`businessId:customerId` → session ID). Check whether a shared `contextId` can leak objects between customers before relying on it; default to a per-conversation context if unsure.
+- [ ] **P3.2** WhatsApp `OutputChannel` that maps agent replies to text or interactive messages.
+- [ ] **P3.3** Business context on the blackboard: profile, delivery zones/fees, policies, catalog summary.
+- [ ] **P3.4** Actions (utility-planned, with costs): `extractIntent`, `answerProductQuestion`, `proposeOrder` (prices from DB, reserve nothing yet), `confirmOrder` (button reply → reserve stock, status CONFIRMED), `changeOrder`, `clarify` (ask only the missing field, with list buttons), `orderStatus`, `handOffToSeller`.
+- [ ] **P3.5** Resolve "this one": map `context.id` → the product post or catalog item the customer replied to.
+- [ ] **P3.6** Guardrails: input guardrail redirects off-topic and general-assistant requests; output guardrail blocks any price/total not produced by the pricing service and any "paid" claim without a payment record.
+- [ ] **P3.7** LLM roles in config (`cheapest`, `best`); thinking off by default, on only for retries on unclear cases.
+- [ ] **P3.8** Tests: action selection for representative messages; pricing never from the LLM; clarification asks exactly one question.
+- [ ] 🚦 **Gate 3:** on the test number, a typed order goes request → confirmation buttons → confirmed order in the DB.
+
+---
+
+## Phase 4 — Voice notes in production flow
+
+- [ ] **P4.1** Audio path: download media → store `AudioAsset` (file + sha256) → `Listener` → `NormalizedMessage(modality=VOICE_NOTE, confidence)`.
+- [ ] **P4.2** Confidence policy (score defined in P1.4a, thresholds tuned from P1.6 calibration): ≥ 0.6 normal confirm; 0.3–0.6 show the understanding and ask; < 0.3 politely ask to type or resend. Thresholds configurable.
+- [ ] **P4.3** Typing indicator sent immediately on audio receipt; measure end-to-end latency per message.
+- [ ] **P4.4** Long notes (> 30 s) and multi-item notes handled; confirm all items in one summary.
+- [ ] **P4.5** Seller can see the transcript and play the audio attached to each order (simple admin page or API).
+- [ ] **P4.6** (Optional) Voice reply: TTS → Ogg/Opus mono → send with `voice: true`, only when the customer prefers voice.
+- [ ] 🚦 **Gate 4:** 10 real voice notes on the test number produce correct confirmed orders, median reply ≤ 6 s.
+
+---
+
+## Phase 5 — Payments and order lifecycle
+
+- [ ] **P5.1** Decide the payment provider (Paystack vs Moolre): fees, mobile-money support, payout speed, API quality. Log the decision.
+- [ ] **P5.2** Payment link per confirmed order; webhook endpoint with signature verification; mark `PAID` / `PART_PAID` **only** from the webhook.
+- [ ] **P5.2a** Part-payment rules: when `PART_PAID`, send a new link for the balance (or reuse the same link if the provider supports partial amounts), tell the customer the remaining amount from the DB, and show the balance in the seller's unpaid list. Decide whether delivery is allowed before full payment (seller setting, default no).
+- [ ] **P5.3** Customer says "I've paid" → acknowledge, check provider status, never mark paid manually; the seller can confirm cash or transfer from their side.
+- [ ] **P5.4** Order states: `PENDING_CONFIRMATION → CONFIRMED → PAID/PART_PAID → OUT_FOR_DELIVERY → DELIVERED / CANCELLED`, with stock reserved and released correctly.
+- [ ] **P5.5** Message templates (utility): order confirmed, payment received, payment reminder, goods arrived/out for delivery. Draft in `docs/TEMPLATES.md`; **ask before submitting** to Meta.
+- [ ] 🚦 **Gate 5:** a test-mode payment flips an order to PAID through the webhook, and the customer and seller both get notified.
+
+---
+
+## Phase 6 — Seller-side assistant
+
+- [ ] **P6.1** Recognise the seller's own number(s) as `SELLER` role; route to seller actions.
+- [ ] **P6.2** Forwarded customer message / screenshot / voice note → logged as an order on the customer's behalf (with confirmation to the seller).
+- [ ] **P6.3** Commands in plain language: "who hasn't paid from Saturday?", "mark Kofi paid cash", "how many size 42 left?", "add 10 black size 40".
+- [ ] **P6.4** Daily summary at a configurable time: orders, revenue, unpaid, deliveries due, low stock.
+- [ ] **P6.5** Bulk reminder: "remind all unpaid" → template sends, after the seller confirms the list.
+- [ ] 🚦 **Gate 6:** the human, playing the seller, runs a full day on the test number using only WhatsApp.
+
+---
+
+## Phase 7 — Multi-tenant onboarding and knowledge
+
+- [ ] **P7.1** Tenant isolation everywhere (every query scoped by `businessId`; tests prove no cross-tenant reads).
+- [ ] **P7.2** Embedded Signup with **Coexistence** so sellers keep the WhatsApp Business app. Store tokens encrypted.
+- [ ] **P7.3** Detect when the seller replies from their phone in a chat → pause the agent for that conversation (configurable timeout). Confirm the exact webhook events in Meta's docs first.
+- [ ] **P7.4** Catalog onboarding: import from CSV or from the seller sending photos + prices on WhatsApp; product codes for tap-to-order links (`wa.me/<number>?text=<CODE>`).
+- [ ] **P7.5** (Note from P0.2: `embabel-agent-rag-pgvector` isn't aligned with 1.5.6; use `SpringVectorStoreVectorSearch` over Spring AI's pgvector store, which filters on `businessId` natively.) Business knowledge base (policies, FAQs, delivery info) → pgvector via `ToolishRag`, scoped with `PropertyFilter.eq("businessId", ...)`.
+- [ ] **P7.6** Cost controls: message-count dashboard per business (WhatsApp charges per message beyond the free tier) and LLM token usage via Embabel cost tracking.
+- [ ] 🚦 **Gate 7:** two businesses run side by side on separate numbers with no data leakage.
+
+---
+
+## Phase 8 — Pilot (2–3 real sellers, 2 weeks)
+
+- [ ] **P8.1** Consent and privacy notice for sellers and their customers; data retention policy; check Ghana Data Protection Commission registration requirements (log the outcome).
+- [ ] **P8.2** Onboard pilot sellers (with the human present). Keep a manual fallback: the seller can always reply themselves.
+- [ ] **P8.3** Metrics dashboard: orders captured, extraction accuracy (seller corrections = errors), clarification rate, reply latency, payment match rate, messages per order.
+- [ ] **P8.4** Daily review of failures → add them to the eval set (Phase 1 harness) → fix → re-run evals.
+- [ ] **P8.5** End-of-pilot interviews: time saved, trust, what's missing, willingness to pay and preferred pricing (subscription vs per-transaction).
+- [ ] 🚦 **Gate 8:** success metrics in §1 met, or a written pivot or iterate decision.
+
+---
+
+## Phase 9 — Production readiness
+
+- [ ] **P9.1** Swap to hosted models via config (re-run the eval harness on them first) or a GPU host; keep Ollama for dev.
+- [ ] **P9.2** Deploy (container, managed Postgres, backups, secrets manager, HTTPS webhook endpoint).
+- [ ] **P9.3** Observability and alerts: webhook failures, Cloud API errors, payment webhook failures, latency SLO.
+- [ ] **P9.4** Meta: business verification, Tech Provider requirements, display names, template approvals.
+- [ ] **P9.5** Billing for sellers (chosen pricing model) + simple seller dashboard.
+- [ ] **P9.6** Security review: token encryption, signature checks, rate limits, audit log, data export and delete per seller.
+- [ ] 🚦 **Gate 9:** ready to onboard paying sellers.
+
+---
+
+## Decision Log
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-30 | Drop live calls; voice notes only | Calling needs an API-only number (no Coexistence) and real-time media infrastructure; voice notes cover the real behaviour |
+| 2026-12-30 | No bots in existing WhatsApp groups | Official Groups API is capped at 8 participants and only for API-created groups; unofficial libraries risk banning the seller's number |
+| 2026-12-30 | Local Ollama models for dev (`qwen3:8b`, `gemma4:e4b`, `embeddinggemma`) | Free, private, fits a 24 GB M4; swap to hosted via config later |
+| 2026-12-31 | Project lives in its own repo `~/Desktop/whatsapp-order-assistant` | Unrelated to other work; clean history |
+| 2026-12-31 | Plan review: added whisper.cpp fallback (P0.4/P1.3), confidence definition (P1.4a), per-stage latency (P1.5/P1.6), early data collection (P0.9), part-payment rules (P5.2a) | Close gaps found before starting |
+| 2026-12-31 | No official Embabel coding skill → wrote `.claude/skills/embabel/` from v1.5.6 docs + source | P0.1 found none; pinned to the template's Embabel version |
+| 2026-12-31 | Don't use `embabel-agent-capabilities` `Transcription` for the Listener (for now) | Needs Java 22+ (template is 21), WAV only, example model English-only; our `Listener` calls Ollama / whisper.cpp directly |
+| 2026-12-31 | Use JDK 21 (Homebrew `openjdk@21`) for this project, not the system JDK 26 | Template targets Java 21 / Kotlin 2.1.10 |
+| | | |

@@ -1,0 +1,10 @@
+.env
+*.env.local
+target/
+build/
+.idea/
+*.iml
+.DS_Store
+.claude/settings.local.json
+eval/data/
+eval/results/
