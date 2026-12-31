@@ -29,17 +29,17 @@ From `github.com/embabel/kotlin-agent-template` `pom.xml`:
 | ngrok | not installed | cloudflared chosen instead |
 | Ollama | 0.40.26 | |
 | psql | not installed | Use `docker compose exec postgres psql` |
-| whisper.cpp | not installed | Only needed if Ollama audio fails (P0.4) |
+| whisper.cpp | not installed | Not needed: Ollama audio works (P0.4) |
 
 ## Ollama models
 
 | Model | Status |
 |---|---|
-| `qwen3:8b` | pulled (8.2B, Q4_K_M, tools + thinking) |
+| `qwen3:8b` | pulled (8.2B, Q4_K_M, 5.1 GB loaded, llama.cpp runner; tools + thinking) |
 | `embeddinggemma` | pulled |
-| `gemma4:e4b` | **not pulled yet** (P0.4) |
+| `gemma4:e4b` | pulled (8.1B, nvfp4, 9.4 GB loaded, mlx runner; capabilities: audio, vision, tools, thinking) |
 
-`OLLAMA_KEEP_ALIVE` and `OLLAMA_MAX_LOADED_MODELS` are not set yet (P0.4).
+`OLLAMA_KEEP_ALIVE` and `OLLAMA_MAX_LOADED_MODELS` are not set yet (P0.4). With defaults, qwen3:8b and gemma4:e4b evict each other (~5 s cold load).
 
 ## Local ports
 
