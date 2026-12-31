@@ -1,0 +1,44 @@
+# CLAUDE.md
+
+WhatsApp order assistant for social sellers in Ghana: understands customer text and voice notes, turns them into confirmed orders, tracks stock and payments.
+
+## Read first, every session
+
+1. **[PLAN.md](PLAN.md)**: the work plan. Follow its agent instructions at the top: one phase at a time, tick tasks only when verified, never tick a 🚦 gate, log non-obvious choices in its Decision Log.
+2. **Embabel skill** (`.claude/skills/embabel/`): use it for any Embabel code. It's pinned to Embabel 1.5.6. `references/gaps.md` lists what the docs don't cover; check the source before relying on those areas.
+3. **[docs/SETUP.md](docs/SETUP.md)**: tool versions and local setup.
+
+## Hard rules
+
+- The LLM never decides prices, stock or "paid" status. Those come from the database or payment webhooks.
+- The agent stays on the shop. No general-assistant behaviour (WhatsApp AI policy).
+- Official WhatsApp Cloud API only. No unofficial libraries (Baileys, whatsapp-web.js, ...).
+- Never commit secrets (`.env`, tokens, keys). Add new variables to `.env.example`.
+- Never commit real customer data. `eval/data/` (voice notes) is git-ignored.
+- Ask the human before anything touching real customers, real money or Meta production settings.
+
+## Stack
+
+Kotlin 2.1 + Spring Boot 4.1 + Embabel Agent 1.5.6, Maven. Built on the installed JDK 26, targeting Java 21 bytecode. Ollama for local models (`qwen3:8b`, `gemma4:e4b`, `embeddinggemma`). Postgres 17 + pgvector in Docker.
+
+Base package: `com.orderassistant`.
+
+## Commands
+
+```bash
+docker compose up -d                     # Postgres + pgvector on localhost:5434
+./mvnw test                              # unit tests
+./mvnw -q package -DskipTests            # build the jar
+java -jar target/whatsapp-order-assistant-0.1.0-SNAPSHOT.jar   # Embabel shell (interactive)
+```
+
+The shell is interactive and ignores command-line arguments. To run a command from a script, pipe it in: `printf 'demo\n' | java -jar target/...jar`.
+
+Local ports: app 8081, Postgres 5434 (8080 and 5433 are used by another project on this machine).
+
+## Conventions
+
+- Commit messages reference the plan task: `P2.3: webhook signature verification`.
+- Kotlin data classes for domain and LLM output types; constructor injection; no field injection.
+- Model names and thresholds come from config (`application.yml` / env vars), never hard-coded.
+- Tests: unit-test Embabel actions with `FakeOperationContext` (see the skill's `references/testing.md`); integration tests use recorded webhook fixtures.

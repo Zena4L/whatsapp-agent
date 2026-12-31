@@ -18,8 +18,8 @@ From `github.com/embabel/kotlin-agent-template` `pom.xml`:
 
 | Tool | Version | Notes |
 |---|---|---|
-| JDK | Temurin 26.0.2 | Used for this project, compiling to Java 21 bytecode. JDK 21 not installed; only add it if the P0.5 build fails on 26 |
-| Maven | 3.10.2 | |
+| JDK | Temurin 26.0.2 | Used for this project, compiling to Java 21 bytecode. Verified in P0.5: template builds and tests pass with Kotlin 2.1.10 |
+| Maven | 3.10.2 | Project also has `./mvnw` (Maven 3.9.6) from the template |
 | Gradle | not installed | Not needed (template uses Maven) |
 | Docker | 29.8.2 | |
 | Docker Compose | v5.5.0 | |
@@ -40,3 +40,12 @@ From `github.com/embabel/kotlin-agent-template` `pom.xml`:
 | `gemma4:e4b` | **not pulled yet** (P0.4) |
 
 `OLLAMA_KEEP_ALIVE` and `OLLAMA_MAX_LOADED_MODELS` are not set yet (P0.4).
+
+## Local ports
+
+| Service | Port |
+|---|---|
+| App | 8081 |
+| Postgres (Docker) | 5434 |
+
+8080 and 5433 are taken by BetCrawler on this machine.
