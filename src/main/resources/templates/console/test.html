@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
-<head><title>Test &amp; go live · Order Assistant</title></head>
+<head><title>Test &amp; go live · ChatCounter</title></head>
 <body>
 <section>
   <div class="page-head">
@@ -37,7 +37,13 @@
             <button class="btn btn-ghost rec-cancel" type="button" data-rec-cancel aria-label="Cancel recording">✕</button>
             <button class="btn btn-ghost rec-btn" type="button" data-rec th:attr="data-max-seconds=${voiceMaxSeconds}" aria-label="Record a voice note" title="Record a voice note"><th:block th:insert="~{console/icons :: mic}"/></button>
           </th:block>
+          <label class="btn btn-ghost photo-btn" for="chat-photo" title="Send a photo (what you typed is its caption)"><th:block th:insert="~{console/icons :: camera}"/><span class="sr-only">Send a photo</span></label>
           <button class="btn btn-primary" type="submit" aria-label="Send"><th:block th:insert="~{console/icons :: send}"/></button>
+        </form>
+        <!-- Phase C.7: choosing a photo sends it at once, with the text box as its caption (console.js). -->
+        <form class="sr-only" data-chat-send data-photo method="post" th:action="@{/console/test/photo}" enctype="multipart/form-data"
+              hx-post="/console/test/photo" hx-encoding="multipart/form-data" hx-trigger="change" hx-target="#typing" hx-swap="beforebegin" hx-indicator="#typing">
+          <input id="chat-photo" type="file" name="photo" accept="image/jpeg,image/png" tabindex="-1">
         </form>
         <!-- P4.1: the recording is posted through this form, so htmx handles CSRF, the typing dots and the reply. -->
         <form th:if="${voiceEnabled}" class="sr-only" data-chat-send data-voice method="post" th:action="@{/console/test/voice}" enctype="multipart/form-data"

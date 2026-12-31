@@ -123,7 +123,7 @@ class InboxRepository(private val jdbc: JdbcClient) {
     fun orders(businessId: UUID, customerId: UUID, limit: Int = 5): List<ChatOrder> = jdbc.sql(
         """
         SELECT o.id, o.status, o.total_minor, o.created_at,
-               (SELECT string_agg(i.qty || ' × ' || p.name || coalesce(' ' || v.colour, '') || coalesce(' ' || v.size, ''), ', ' ORDER BY p.name)
+               (SELECT string_agg(i.qty || ' × ' || p.name || coalesce(' ' || nullif(array_to_string(v.option_values, ' '), ''), ''), ', ' ORDER BY p.name)
                 FROM order_item i JOIN variant v ON v.id = i.variant_id JOIN product p ON p.id = v.product_id WHERE i.order_id = o.id) AS items
         FROM customer_order o WHERE o.business_id = :b AND o.customer_id = :c ORDER BY o.created_at DESC LIMIT :n
         """.trimIndent(),

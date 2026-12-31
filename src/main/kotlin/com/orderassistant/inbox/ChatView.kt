@@ -89,10 +89,17 @@ class ChatView(private val zone: ZoneId, private val productNames: Map<String, S
         val products = products(m.products)
         val missing = when (m.missingKind) {
             "STOCK" -> "sold out"
+            "FULL_TODAY" -> "fully booked today"
+            "SLOT" -> "asked when"
+            "FULFIL" -> "asked delivery or pickup"
+            "BELOW_MINIMUM" -> "under the minimum order"
+            "PLACE" -> "asked where (shop or home)"
+            "DETAIL" -> "asked for the ${m.missingDetail?.substringAfter('|')?.lowercase() ?: "details"}"
             "PRODUCT" -> "not in your catalog" + (m.missingDetail?.let { ": $it" } ?: "")
             "NOT_SERVED" -> "no delivery to ${m.missingDetail ?: "that place"}"
             "LOCATION" -> "asked for the address"
-            "COLOUR" -> "asked which colour"
+            "OPTION" -> "asked which ${m.missingDetail?.substringAfter('|')?.lowercase() ?: "option"}"
+            "COLOUR" -> "asked which colour"   // turns recorded before Phase C.1
             "SIZE" -> "asked which size"
             "UNCLEAR" -> "asked to explain"
             else -> null
@@ -107,7 +114,9 @@ class ChatView(private val zone: ZoneId, private val productNames: Map<String, S
         return items.mapNotNull { item ->
             val code = item.get("code")?.asString()?.takeIf { it.isNotBlank() }
             val name = code?.let { productNames[it.lowercase()] ?: it } ?: item.get("mention")?.asString() ?: return@mapNotNull null
-            val parts = listOfNotNull(name, item.get("colour")?.takeIf { !it.isNull }?.asString(), item.get("size")?.takeIf { !it.isNull }?.asString())
+            val options = item.get("options")?.takeIf { it.isArray }?.mapNotNull { it.asString()?.takeIf(String::isNotBlank) }
+                ?: listOfNotNull(item.get("colour")?.takeIf { !it.isNull }?.asString())   // turns recorded before Phase C.1
+            val parts = listOf(name) + options + listOfNotNull(item.get("size")?.takeIf { !it.isNull }?.asString())
             val qty = item.get("qty")?.asInt() ?: 1
             parts.joinToString(" ") + if (qty > 1) " ×$qty" else ""
         }.joinToString(", ").ifEmpty { null }

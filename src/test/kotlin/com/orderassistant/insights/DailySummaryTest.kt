@@ -24,7 +24,7 @@ class DailySummaryTest {
         ))
         assertEquals(
             "Ama's Closet today (Thu 31 Dec): 12 people messaged you and 3 orders confirmed, worth GHS 1350. Still unpaid: 2 orders, GHS 925. " +
-                "To send out: 2 orders. Needs you: 2 chats waiting for you; 3 people asked for sold-out Air sneakers black, size 42; 2 prices waiting for a yes.",
+                "To send out: 2 orders. Needs you: 2 chats waiting for you; 3 people asked for sold-out Air sneakers (black, 42); 2 prices waiting for a yes.",
             s.text,
         )
         assertEquals(8, s.params.size)

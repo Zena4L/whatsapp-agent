@@ -329,7 +329,7 @@ class InsightsRepository(private val jdbc: JdbcClient) {
     fun staleCarts(businessId: UUID, staleAfter: Duration, now: Instant = Instant.now(), limit: Int = 30): List<StaleCart> = jdbc.sql(
         """
         SELECT o.id, o.customer_id, coalesce(c.display_name, c.phone, 'Customer') AS who, o.total_minor, o.created_at,
-               (SELECT string_agg(i.qty || ' × ' || p.name || coalesce(' ' || v.colour, '') || coalesce(' ' || v.size, ''), ', ' ORDER BY p.name)
+               (SELECT string_agg(i.qty || ' × ' || p.name || coalesce(' ' || nullif(array_to_string(v.option_values, ' '), ''), ''), ', ' ORDER BY p.name)
                 FROM order_item i JOIN variant v ON v.id = i.variant_id JOIN product p ON p.id = v.product_id WHERE i.order_id = o.id) AS items,
                (SELECT max(m.sent_at) FROM message_log m WHERE m.business_id = o.business_id AND m.customer_id = o.customer_id AND m.direction = 'IN') AS last_in,
                (SELECT max(m.sent_at) FROM message_log m WHERE m.business_id = o.business_id AND m.order_id = o.id AND m.sent_by = 'SYSTEM') AS followed

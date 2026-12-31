@@ -27,7 +27,7 @@ class VoiceNotesTest {
         val biz = Business(UUID.randomUUID(), "Shop", "PN")
         val id = UUID.randomUUID()
         val dress = ShopProduct(id, "DRS", "Maxi dress", listOf("long dress", "Maxi Dress"), null, 26000, null,
-            listOf("red", "blue").map { Variant(UUID.randomUUID(), biz.id, id, it, "M", 5, 0) })
+            listOf("red", "blue").map { Variant(UUID.randomUUID(), biz.id, id, listOf(it, "M"), 5, 0) }, listOf("Colour", "Size"))
         val shop = ShopContext(biz, null, null, listOf(dress), listOf(DeliveryZone(UUID.randomUUID(), "Madina", listOf("Madina junction"), 2500)))
         assertEquals("Products: Maxi dress, long dress, red, blue. Places: Madina, Madina junction.", VoiceNotes.hint(shop))
         assertNull(VoiceNotes.hint(ShopContext(biz, null, null, emptyList(), emptyList())))

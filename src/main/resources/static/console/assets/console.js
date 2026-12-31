@@ -22,12 +22,14 @@
     var form = e.target.closest && e.target.closest('[data-chat-send]');
     if (!form) return;
     var voice = form.hasAttribute('data-voice');
-    var input = voice ? null : form.querySelector('input[name="text"]');
-    var text = input ? input.value.trim() : (form.dataset.label || '');
+    var photo = form.hasAttribute('data-photo');
+    var input = voice ? null : document.querySelector('[data-chat-send] input[name="text"]');
+    var text = photo ? 'Photo' + (input && input.value.trim() ? ': ' + input.value.trim() : '')
+      : input ? input.value.trim() : (form.dataset.label || '');
     if (!text) { e.preventDefault(); return; }
     var bubble = document.createElement('div');
     bubble.className = 'bubble customer pending';
-    bubble.textContent = voice ? text + ' · listening…' : text;
+    bubble.textContent = voice ? text + ' · listening…' : photo ? text + ' · looking…' : text;
     var log = document.getElementById('chat-log');
     var typing = document.getElementById('typing');
     log.insertBefore(bubble, typing);
@@ -42,6 +44,17 @@
     attachRecording();
     var input = document.querySelector('[data-chat-send] input[name="text"]');
     if (input) input.focus();
+  });
+  // Phase C.7: a test-chat photo carries the text box as its caption; the file input is cleared for the next one.
+  document.addEventListener('htmx:configRequest', function (e) {
+    var form = e.target.closest && e.target.closest('form[data-photo]');
+    if (!form) return;
+    var input = document.querySelector('[data-chat-send] input[name="text"]');
+    e.detail.parameters.caption = input ? input.value.trim() : '';
+  });
+  document.addEventListener('htmx:afterRequest', function (e) {
+    var form = e.target.closest && e.target.closest('form[data-photo]');
+    if (form) form.reset();
   });
   document.addEventListener('htmx:afterSettle', scrollChat);
   document.addEventListener('DOMContentLoaded', scrollChat);

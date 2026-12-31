@@ -32,6 +32,25 @@ import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.servlet.mvc.support.RedirectAttributes
 import java.util.UUID
 
+/** One row of the product form's options (Phase C.1): the name and its choices as typed, with example placeholders. */
+data class OptionRow(val name: String, val values: String, val namePlaceholder: String, val valuesPlaceholder: String) {
+    companion object {
+        private val examples = listOf("Colour" to "Black, White", "Size" to "40, 41, 42", "Length" to "12 inch, 14 inch")
+
+        /**
+         * The product's options, then empty rows, [ProductOptions.MAX] in all. A new product's examples come from the
+         * shop type's preset (Phase C.6) when it has options.
+         */
+        fun rows(options: List<com.orderassistant.shop.ProductOption>?, suggested: List<Pair<String, String>> = emptyList()): List<OptionRow> {
+            val shown = (suggested.takeIf { options == null && it.isNotEmpty() } ?: examples).let { it + examples.drop(it.size) }
+            return shown.mapIndexed { i, (n, v) ->
+                val o = options?.getOrNull(i)
+                OptionRow(o?.name.orEmpty(), o?.values?.joinToString(", ").orEmpty(), "e.g. $n", "e.g. $v")
+            }.take(ProductOptions.MAX)
+        }
+    }
+}
+
 /**
  * Phase S seller console: connect WhatsApp, shop profile, products and delivery, test chat and go live.
  * Server-rendered (Thymeleaf) with htmx for the live bits. Every read and write uses the signed-in seller's
@@ -51,6 +70,8 @@ class ConsoleController(
     private val props: ConsoleProperties,
     private val shell: ConsoleShell,
     private val voice: VoiceNotes,
+    private val photos: com.orderassistant.photos.PhotoRepository,
+    private val customerPhotos: com.orderassistant.photos.CustomerPhotos,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -173,25 +194,76 @@ class ConsoleController(
         model.addAttribute("active", "catalog")
         model.addAttribute("shop", shop)
         model.addAttribute("money", MoneyView(shop.business.currency))
-        model.addAttribute("editing", edit?.let { shop.product(it) })
+        val editing = edit?.let { shop.product(it) }
+        model.addAttribute("editing", editing)
+        // Phase C.7: photos and the tap-to-order link.
+        model.addAttribute("withPhotos", photos.withPhotos(shop.business.id))
+        val phone = accounts.find(shop.business.id)?.displayPhone
+        model.addAttribute("orderLink", editing?.let { com.orderassistant.shop.TapToOrder.link(phone, it) })
+        model.addAttribute("orderCaption", editing?.let { p -> com.orderassistant.shop.TapToOrder.link(phone, p)?.let { com.orderassistant.shop.TapToOrder.caption(p, shop.business.currency, it) } })
+        // Phase C.6: a new product starts as the shop type's kind of product (mode and terms); names and values are only examples.
+        val suggested = if (editing == null) shops.shopType(shop.business.id)?.let(com.orderassistant.shop.Presets::of)?.product else null
+        model.addAttribute("suggested", suggested)
+        model.addAttribute("optionRows", OptionRow.rows(editing?.options, suggested?.options.orEmpty()))
+        val money = MoneyView(shop.business.currency)
+        model.addAttribute("selling", if (editing == null && suggested != null) SellingForm.suggested(suggested) else SellingForm.of(editing?.selling) { money.major(it) })
+        model.addAttribute("modes", SellingModeChoice.all)
+        model.addAttribute("terms", CatalogTerms(money))
         model.addAttribute("delivery", shop.delivery)
         return "console/catalog"
+    }
+
+    /** Phase C.7: a product photo, resized to a small JPEG; it helps the assistant tell which product a customer's photo shows. */
+    @PostMapping("/products/{id}/photo")
+    fun savePhoto(@AuthenticationPrincipal seller: SellerPrincipal, @PathVariable id: UUID, @RequestParam photo: MultipartFile, flash: RedirectAttributes): String {
+        val jpeg = if (photo.isEmpty || photo.size > com.orderassistant.photos.PhotoResizer.MAX_UPLOAD_BYTES) null
+        else com.orderassistant.photos.PhotoResizer.toJpeg(photo.bytes)
+        when {
+            photo.isEmpty -> flash.addFlashAttribute("error", "Choose a photo first.")
+            photo.size > com.orderassistant.photos.PhotoResizer.MAX_UPLOAD_BYTES -> flash.addFlashAttribute("error", "That photo is too big. Use one under 8 MB.")
+            jpeg == null -> flash.addFlashAttribute("error", "That file isn't a photo we can read. Use a JPEG or PNG.")
+            else -> try {
+                photos.save(seller.businessId, id, jpeg)
+                flash.addFlashAttribute("notice", "Photo saved.")
+            } catch (e: IllegalArgumentException) {
+                flash.addFlashAttribute("error", "That product isn't in your shop any more.")
+                return "redirect:/console/catalog"
+            }
+        }
+        return "redirect:/console/catalog?edit=$id"
+    }
+
+    @PostMapping("/products/{id}/photo/remove")
+    fun removePhoto(@AuthenticationPrincipal seller: SellerPrincipal, @PathVariable id: UUID, flash: RedirectAttributes): String {
+        photos.remove(seller.businessId, id)
+        flash.addFlashAttribute("notice", "Photo removed.")
+        return "redirect:/console/catalog?edit=$id"
+    }
+
+    @GetMapping("/products/{id}/photo")
+    fun photo(@AuthenticationPrincipal seller: SellerPrincipal, @PathVariable id: UUID): org.springframework.http.ResponseEntity<ByteArray> {
+        val bytes = photos.photo(seller.businessId, id) ?: return org.springframework.http.ResponseEntity.notFound().build()
+        return org.springframework.http.ResponseEntity.ok().contentType(org.springframework.http.MediaType.IMAGE_JPEG)
+            .cacheControl(org.springframework.http.CacheControl.noCache().cachePrivate()).body(bytes)
     }
 
     @PostMapping("/products")
     fun saveProduct(
         @AuthenticationPrincipal seller: SellerPrincipal, flash: RedirectAttributes,
         @RequestParam(required = false) id: UUID?, @RequestParam name: String, @RequestParam price: String,
-        @RequestParam(defaultValue = "") colours: String, @RequestParam(defaultValue = "") sizes: String,
         @RequestParam(defaultValue = "") aliases: String, @RequestParam(defaultValue = "0") stock: String,
         @RequestParam params: Map<String, String>,
     ): String {
         val priceMinor = ProductCsv.parsePrice(price)
         val stockN = stock.trim().ifEmpty { "0" }.toIntOrNull()
+        val options = ProductOptions.clean(optionsFrom(params))
+        val selling = priceMinor?.let { SellingTerms.clean(params, it) }
         when {
             name.isBlank() -> flash.addFlashAttribute("error", "Give the product a name.")
-            priceMinor == null -> flash.addFlashAttribute("error", "Price must be a number, like 250 or 90.50.")
+            priceMinor == null || selling == null -> flash.addFlashAttribute("error", "Price must be a number, like 250 or 90.50.")
             stockN == null || stockN < 0 -> flash.addFlashAttribute("error", "Stock must be a whole number.")
+            options.isFailure -> flash.addFlashAttribute("error", options.exceptionOrNull()!!.message)
+            selling.isFailure -> flash.addFlashAttribute("error", selling.exceptionOrNull()!!.message)
             else -> {
                 val variantStock = params.filterKeys { it.startsWith("stock_") }.mapNotNull { (k, v) ->
                     val vid = runCatching { UUID.fromString(k.removePrefix("stock_")) }.getOrNull()
@@ -203,8 +275,8 @@ class ConsoleController(
                     admin.saveProduct(
                         seller.businessId,
                         ProductInput(
-                            id, name, priceMinor, ShopAdminRepository.splitList(aliases), ShopAdminRepository.splitList(colours),
-                            ShopAdminRepository.splitList(sizes), stockN, variantStock,
+                            id, name, priceMinor, ShopAdminRepository.splitList(aliases), options.getOrThrow(), stockN, variantStock,
+                            selling = selling.getOrThrow(),
                         ),
                     )
                 } catch (e: IllegalArgumentException) {
@@ -217,6 +289,15 @@ class ConsoleController(
         }
         return if (id != null) "redirect:/console/catalog?edit=$id" else "redirect:/console/catalog"
     }
+
+    /**
+     * The product form's options: rows option1_name / option1_values ... (values comma-separated), then the older
+     * `colours` and `sizes` fields as "Colour" and "Size", so a form from before Phase C.1 still saves.
+     */
+    private fun optionsFrom(params: Map<String, String>): List<Pair<String, List<String>>> =
+        (1..ProductOptions.MAX + 1).map { n -> params["option${n}_name"].orEmpty() to ShopAdminRepository.splitList(params["option${n}_values"].orEmpty()) } +
+            listOf("Colour" to ShopAdminRepository.splitList(params["colours"].orEmpty()), "Size" to ShopAdminRepository.splitList(params["sizes"].orEmpty()))
+                .filter { it.second.isNotEmpty() }
 
     @PostMapping("/products/{id}/delete")
     fun deleteProduct(@AuthenticationPrincipal seller: SellerPrincipal, @PathVariable id: UUID, flash: RedirectAttributes): String {
@@ -232,15 +313,21 @@ class ConsoleController(
             return "redirect:/console/catalog"
         }
         val result = ProductCsv.parse(file.bytes.toString(Charsets.UTF_8))
+        val errors = result.errors.toMutableList()
+        var imported = 0
         for (p in result.products) {
+            val cleaned = ProductOptions.clean(p.options)
+            if (cleaned.isFailure) { errors += "${p.name}: ${cleaned.exceptionOrNull()!!.message}"; continue }
+            val options = cleaned.getOrThrow()
             admin.saveProduct(
                 seller.businessId,
-                ProductInput(admin.productIdByName(seller.businessId, p.name), p.name, p.priceMinor, p.aliases, p.colours, p.sizes,
+                ProductInput(admin.productIdByName(seller.businessId, p.name), p.name, p.priceMinor, p.aliases, options,
                     stock = p.stock ?: 0, existingStock = p.stock),
             )
+            imported++
         }
-        flash.addFlashAttribute("notice", "Imported ${result.products.size} product${if (result.products.size == 1) "" else "s"}.")
-        if (result.errors.isNotEmpty()) flash.addFlashAttribute("importErrors", result.errors)
+        flash.addFlashAttribute("notice", "Imported $imported product${if (imported == 1) "" else "s"}.")
+        if (errors.isNotEmpty()) flash.addFlashAttribute("importErrors", errors)
         return "redirect:/console/catalog"
     }
 
@@ -282,6 +369,19 @@ class ConsoleController(
             }
         }
         return "redirect:/console/catalog#delivery"
+    }
+
+    /** Phase C.3: opening hours for bookings, and how many customers can be served at once. */
+    @PostMapping("/hours")
+    fun saveHours(@AuthenticationPrincipal seller: SellerPrincipal, flash: RedirectAttributes, @RequestParam params: Map<String, String>): String {
+        HoursRow.parse(params).fold(
+            { (hours, capacity) ->
+                admin.saveHours(seller.businessId, hours, capacity)
+                flash.addFlashAttribute("notice", if (hours.isEmpty()) "Saved: closed every day, so services can't be booked." else "Saved your opening hours.")
+            },
+            { flash.addFlashAttribute("error", it.message) },
+        )
+        return "redirect:/console/settings#hours"
     }
 
     @PostMapping("/zones/{id}/delete")
@@ -335,6 +435,31 @@ class ConsoleController(
             })
         }
     }
+
+    /** htmx: a photo sent in the test chat (Phase C.7), with the typed text as its caption. */
+    @PostMapping("/test/photo")
+    fun testPhoto(
+        @AuthenticationPrincipal seller: SellerPrincipal, model: Model,
+        @RequestParam photo: MultipartFile, @RequestParam(defaultValue = "") caption: String,
+        @RequestHeader(name = "HX-Request", required = false) htmx: String?,
+    ): String {
+        if (photo.isEmpty || photo.size > com.orderassistant.photos.PhotoResizer.MAX_UPLOAD_BYTES) return if (htmx != null) "console/fragments :: empty" else "redirect:/console/test"
+        model.addAttribute("photo", true)
+        model.addAttribute("said", caption.trim().take(1000).ifEmpty { null })
+        return turn(seller, model, htmx) { testChat.sendPhoto(it, seller.userId, photo.bytes, caption) }.also {
+            val result = model.getAttribute("result") as TestTurnResult
+            val shop = shops.load(business(seller))
+            model.addAttribute("seenText", when {
+                !photosEnabled() -> "Photos are turned off (VISION_ENABLED)"
+                result.seen?.code != null -> "Matched: ${shop.product(result.seen.code)?.name ?: result.seen.code}"
+                result.seen?.candidates?.isNotEmpty() == true -> "Not sure: could be ${result.seen.candidates.mapNotNull { c -> shop.product(c)?.name }.joinToString(", ")}"
+                result.seen != null -> "Didn't match any product"
+                else -> null
+            })
+        }
+    }
+
+    private fun photosEnabled() = customerPhotos.enabled
 
     /** Runs a test-chat turn and fills the reply fragment's model; a failed turn shows "couldn't answer". */
     private fun turn(seller: SellerPrincipal, model: Model, htmx: String?, run: (Business) -> TestTurnResult): String {
@@ -390,4 +515,75 @@ class ConsoleController(
 class MoneyView(private val currency: String) {
     fun format(minor: Long): String = Money.format(minor, currency)
     fun major(minor: Long): String = java.math.BigDecimal.valueOf(minor, 2).stripTrailingZeros().toPlainString()
+}
+
+/** The product form's "How is it sold?" choices, with a one-line explanation each (Phase C.2). */
+data class SellingModeChoice(val value: String, val label: String, val hint: String) {
+    companion object {
+        val all = listOf(
+            SellingModeChoice("STOCK", "From stock", "You keep a count; it goes down as customers confirm."),
+            SellingModeChoice("ONE_OFF", "One of a kind", "One piece of each option (thrift, handmade). Sold means gone."),
+            SellingModeChoice("MADE_TO_ORDER", "Made to order", "Food, cakes, sewing: no stock count, ready in a few days."),
+            SellingModeChoice("PRE_ORDER", "Pre-order", "You order it in after the customer does, with a deposit first."),
+            SellingModeChoice("SERVICE", "Service", "Customers book a time: braiding, nails, make-up, repairs."),
+        )
+    }
+}
+
+/** A product's selling terms in a few words for the seller's product list (Phase C.2). */
+class CatalogTerms(private val money: MoneyView) {
+    fun of(p: com.orderassistant.shop.ShopProduct): List<String> {
+        val s = p.selling
+        val mode = when (s.mode) {
+            com.orderassistant.shop.SellingMode.STOCK -> null
+            com.orderassistant.shop.SellingMode.ONE_OFF -> "One of a kind"
+            com.orderassistant.shop.SellingMode.MADE_TO_ORDER -> listOfNotNull(
+                "Made to order", s.leadDays?.let { if (it == 0) "ready the same day" else "ready in $it day${if (it == 1) "" else "s"}" },
+                s.dailyCap?.let { "up to $it a day" + (p.leftToday?.let { left -> " ($left left today)" } ?: "") },
+            ).joinToString(" · ")
+            com.orderassistant.shop.SellingMode.PRE_ORDER -> listOfNotNull(
+                "Pre-order", s.arrivesOn?.let { "arrives around $it" } ?: s.arrivesInDays?.let { "arrives in $it days" },
+                s.depositPercent.takeIf { it > 0 }?.let { "$it% deposit" },
+            ).joinToString(" · ")
+            com.orderassistant.shop.SellingMode.SERVICE -> listOf(
+                "Service", com.orderassistant.agent.duration(p.minutes),
+                when (s.serviceAt) {
+                    com.orderassistant.shop.ServiceAt.SHOP -> "at the shop"
+                    com.orderassistant.shop.ServiceAt.HOME -> "at the customer's home"
+                    com.orderassistant.shop.ServiceAt.BOTH -> "at the shop or at home"
+                },
+            ).joinToString(" · ")
+        }
+        return listOfNotNull(
+            mode,
+            s.priceBreaks.takeIf { it.isNotEmpty() }?.joinToString(", ") { "${it.minQty}+ at ${money.format(it.priceMinor)}" },
+            s.details.takeIf { it.isNotEmpty() }?.let { "Asks for: " + it.joinToString(", ") { d -> d.lowercase() } },
+        )
+    }
+}
+
+/** One day of the opening-hours form (Phase C.3). */
+data class HoursRow(val day: Int, val label: String, val open: String, val close: String, val closed: Boolean) {
+    companion object {
+        fun rows(hours: List<com.orderassistant.shop.DayHours>): List<HoursRow> = java.time.DayOfWeek.entries.map { d ->
+            val h = hours.firstOrNull { it.day == d.value }
+            HoursRow(d.value, d.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH), h?.open ?: "09:00", h?.close ?: "18:00", h == null)
+        }
+
+        /** The form back to hours and capacity; refuses a day that closes before it opens. */
+        fun parse(params: Map<String, String>): Result<Pair<List<com.orderassistant.shop.DayHours>, Int>> {
+            fun fail(m: String) = Result.failure<Pair<List<com.orderassistant.shop.DayHours>, Int>>(IllegalArgumentException(m))
+            val capacity = params["capacity"]?.trim()?.toIntOrNull() ?: return fail("Bookings at the same time must be a whole number.")
+            if (capacity !in 1..50) return fail("Bookings at the same time: between 1 and 50.")
+            val hours = java.time.DayOfWeek.entries.mapNotNull { d ->
+                if (params["closed_${d.value}"] != null) return@mapNotNull null
+                val name = d.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH)
+                val open = params["open_${d.value}"]?.let { runCatching { java.time.LocalTime.parse(it.trim()) }.getOrNull() } ?: return fail("Give $name an opening time, or tick Closed.")
+                val close = params["close_${d.value}"]?.let { runCatching { java.time.LocalTime.parse(it.trim()) }.getOrNull() } ?: return fail("Give $name a closing time, or tick Closed.")
+                if (!close.isAfter(open)) return fail("$name closes before it opens.")
+                com.orderassistant.shop.DayHours(d.value, open.toString(), close.toString())
+            }
+            return Result.success(hours to capacity)
+        }
+    }
 }

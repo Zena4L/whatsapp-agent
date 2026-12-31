@@ -1,5 +1,6 @@
 package com.orderassistant.exports
 
+import com.orderassistant.shop.LineDetail
 import com.orderassistant.insights.DemandRow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -36,13 +37,16 @@ class ExportsTest {
     @Test
     fun `orders export one row per line with money as numbers`() {
         val id = UUID.fromString("abcdef12-0000-0000-0000-000000000000")
-        val line = OrderLineExport(id, at, "CONFIRMED", "Akosua", "233200029901", "Air sneakers", "black", "42", 2, 45000, 2500, 92500, 20000,
+        val line = OrderLineExport(id, at, "CONFIRMED", "Akosua", "233200029901", "Air sneakers", "Colour: black; Size: 42", 2, 45000, 2500, 92500, 20000,
             "Ashanti", "Adum, Kumasi", true)
-        val rows = Exports.orders(listOf(line, line.copy(product = "Tote bag", colour = null, size = null, qty = 1, unitPriceMinor = 0)), zone, "GHS")
+        val cake = line.copy(product = "Birthday cake", options = null, qty = 1, unitPriceMinor = 25000,
+            details = ExportsRepository.detailsText(listOf(LineDetail("Message on the cake", "Happy birthday, Ama!"))))
+        val rows = Exports.orders(listOf(line, cake), zone, "GHS")
             .removePrefix(Csv.BOM).trimEnd().split("\r\n")
         assertEquals(3, rows.size)
-        assertTrue(rows[0].startsWith("Order,Placed,Status,Customer,Phone,Product"))
-        assertEquals("#ABCDEF,2026-12-30 18:05,Confirmed,Akosua,233 20 002 9901,Air sneakers,black,42,2,450.00,900.00,25.00,925.00,200.00,Ashanti,\"Adum, Kumasi\",Yes", rows[1])
+        assertTrue(rows[0].startsWith("Order,Placed,Status,Customer,Phone,Product,Options,Details,Qty"))
+        assertEquals("#ABCDEF,2026-12-30 18:05,Confirmed,Akosua,233 20 002 9901,Air sneakers,Colour: black; Size: 42,,2,450.00,900.00,25.00,925.00,200.00,Ashanti,\"Adum, Kumasi\",Yes", rows[1])
+        assertTrue(rows[2].contains(",Birthday cake,,\"Message on the cake: Happy birthday, Ama!\",1,250.00,"), rows[2])
     }
 
     @Test
@@ -53,7 +57,7 @@ class ExportsTest {
 
         val lost = Exports.lostDemand(listOf(DemandRow("SNK|black|42", 3, at)), listOf(DemandRow("Jordan 4", 1, at)), listOf(DemandRow("Tamale", 2, at)),
             mapOf("snk" to "Air sneakers"), zone).removePrefix(Csv.BOM).trimEnd().split("\r\n")
-        assertEquals(listOf("What happened,Asked for,People,Last asked", "Sold out,\"Air sneakers black, size 42\",3,2026-12-30 18:05",
+        assertEquals(listOf("What happened,Asked for,People,Last asked", "Sold out,\"Air sneakers (black, 42)\",3,2026-12-30 18:05",
             "Not on your list,Jordan 4,1,2026-12-30 18:05", "Area not delivered to,Tamale,2,2026-12-30 18:05"), lost)
     }
 

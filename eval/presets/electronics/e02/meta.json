@@ -1,0 +1,28 @@
+{
+  "id": "e02",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "PB20K",
+        "variant": null,
+        "size": null,
+        "qty": 2
+      }
+    ],
+    "delivery": {
+      "location": "East Legon",
+      "time": null
+    }
+  }
+}

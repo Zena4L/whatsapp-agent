@@ -55,6 +55,31 @@ object HumanRequest {
 }
 
 /**
+ * The customer is asking for a lower price (Phase C.8): "last price?", "any discount?", "can you reduce it?", "too
+ * expensive". Read in code so the LLM never gets the chance to bargain. Narrow on purpose, like [HumanRequest]:
+ * "how much?" is a price question, not haggling.
+ */
+object PriceHaggle {
+    private val patterns = listOf(
+        "\\b(last|best|final|lowest)\\s+(price|amount)\\b",
+        "\\bhow much (last|final)\\b",
+        "\\b(any|a|some|give me|small)\\s+discount\\b",
+        "\\bdiscount\\s*\\?",
+        // "reduce the price", "can you come down small?", "reduce it for me"; not "reduce it to 1" (a change to the order).
+        "\\b(reduce|lower|bring down|come down)\\b.{0,15}\\b(price|amount|cost)\\b",
+        "\\b(reduce|lower|bring down|come down)\\b(\\s+(it|am|the price))?\\s*(for me|small|a bit|abit|pls|please|\\?|$)",
+        "\\breduction\\b",
+        "\\bprice\\b.{0,10}\\b(reduce|come down|lower)\\b",
+        "\\btoo (expensive|costly|much for)\\b",
+        "\\b(make it|do it|sell it|give it to me)\\b.{0,15}\\b(cheaper|less|for [0-9]+)\\b",
+        "\\b(cheaper|lesser) price\\b",
+        "\\b(do me|dash me)\\b.{0,10}\\b(small|something|discount)\\b",
+    ).map { Regex(it, RegexOption.IGNORE_CASE) }
+
+    fun isAsk(text: String): Boolean = patterns.any { it.containsMatchIn(text) }
+}
+
+/**
  * P3.6 output guardrail for LLM-written replies: every amount must be a price or fee from the database, and the
  * reply may not say anything was paid (that comes only from payment webhooks). Called explicitly before sending:
  * Embabel doesn't document whether CRITICAL blocks an assistant message (gaps.md #22).

@@ -1,0 +1,28 @@
+{
+  "id": "h01",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "WIG-BRZ",
+        "variant": "Body wave",
+        "size": "16 inch",
+        "qty": 1
+      }
+    ],
+    "delivery": {
+      "location": "Tema",
+      "time": null
+    }
+  }
+}

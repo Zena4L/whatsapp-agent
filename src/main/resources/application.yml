@@ -3,11 +3,11 @@ server:
 
 spring:
   application:
-    name: whatsapp-order-assistant
+    name: chatcounter
   servlet:
-    multipart:                        # product CSV uploads and test-chat voice notes (app.voice.max-bytes)
-      max-file-size: 3MB
-      max-request-size: 3MB
+    multipart:                        # product CSV and photo uploads, test-chat voice notes (app.voice.max-bytes)
+      max-file-size: 8MB
+      max-request-size: 8MB
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5434/orderassistant}
     username: ${POSTGRES_USER:orderassistant}
@@ -53,6 +53,13 @@ app:
     num-ctx: 8192                     # matches the -8k alias
     max-bytes: 400000                 # about 3 minutes of WhatsApp voice (Opus, ~2 KB a second); longer notes get "send a shorter one"
     max-seconds: 60                   # the console test chat's recorder stops itself after this
+  vision:                             # Phase C.7: which product a customer's photo shows
+    enabled: ${VISION_ENABLED:true}
+    base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+    model: ${VISION_MODEL:gemma4-e4b-8k:latest}     # vision-capable; the -8k alias (ollama/*.Modelfile)
+    num-ctx: 8192
+    max-bytes: 5000000                # WhatsApp photos are well under this
+    max-products: 8                   # product photos sent with the customer's photo (each costs context)
   dev:
     seed-phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
     seed-catalog: ${DEV_SEED_CATALOG:}   # e.g. eval/catalog.json: fills the dev shop if it has no products

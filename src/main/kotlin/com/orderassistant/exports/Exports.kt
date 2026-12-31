@@ -21,11 +21,11 @@ object Exports {
     )
 
     fun orders(rows: List<OrderLineExport>, zone: ZoneId, currency: String): String = Csv.write(
-        listOf("Order", "Placed", "Status", "Customer", "Phone", "Product", "Colour", "Size", "Qty", "Unit price ($currency)",
+        listOf("Order", "Placed", "Status", "Customer", "Phone", "Product", "Options", "Details", "Qty", "Unit price ($currency)",
             "Line total ($currency)", "Delivery fee ($currency)", "Order total ($currency)", "Paid ($currency)", "Region", "Delivery to", "By bus"),
         rows.map { r ->
             listOf(OrdersView.ref(r.orderId), at(r.createdAt, zone), Overview.statusLabel(r.status), r.customer, r.phone?.let(::phone),
-                r.product, r.colour, r.size, r.qty, Csv.money(r.unitPriceMinor), Csv.money(r.unitPriceMinor * r.qty),
+                r.product, r.options, r.details, r.qty, Csv.money(r.unitPriceMinor), Csv.money(r.unitPriceMinor * r.qty),
                 Csv.money(r.deliveryFeeMinor), Csv.money(r.totalMinor), Csv.money(r.paidMinor), r.region, r.location,
                 if (r.byBus) "Yes" else "No")
         },

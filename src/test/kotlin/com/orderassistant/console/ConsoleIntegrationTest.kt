@@ -29,6 +29,8 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multi
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.hamcrest.Matchers.containsString
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.model
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.testcontainers.junit.jupiter.Container
@@ -77,6 +79,7 @@ class ConsoleIntegrationTest {
     private val jdbc: JdbcClient by lazy { com.orderassistant.ownerJdbc(postgres) }
     @Autowired lateinit var users: SellerUserRepository
     @Autowired lateinit var processor: WebhookProcessor
+    @Autowired lateinit var shops: com.orderassistant.shop.ShopRepository
 
     @BeforeEach
     fun reset() {
@@ -88,10 +91,10 @@ class ConsoleIntegrationTest {
 
     // --- helpers -------------------------------------------------------------------------------------------
 
-    private fun signUp(shop: String, email: String): SellerPrincipal {
+    private fun signUp(shop: String, email: String, type: String = "GENERAL"): SellerPrincipal {
         mvc.perform(
             post("/console/signup").with(csrf())
-                .param("shopName", shop).param("displayName", "Owner").param("email", email).param("password", "long-enough-password"),
+                .param("shopName", shop).param("displayName", "Owner").param("email", email).param("password", "long-enough-password").param("shopType", type),
         ).andExpect(redirectedUrl("/console/connect"))
         return users.findByEmail(email)!!
     }
@@ -123,7 +126,7 @@ class ConsoleIntegrationTest {
     fun `sign up creates a shop that is not live, signs the seller in, and log in works`() {
         val result = mvc.perform(
             post("/console/signup").with(csrf())
-                .param("shopName", "Ama's Closet").param("displayName", "Ama").param("email", "Ama@Shop.test").param("password", "long-enough-password"),
+                .param("shopName", "Ama's Closet").param("displayName", "Ama").param("email", "Ama@Shop.test").param("password", "long-enough-password").param("shopType", "GENERAL"),
         ).andExpect(redirectedUrl("/console/connect")).andReturn()
         val session = result.request.getSession(false) as MockHttpSession
         mvc.perform(get("/console/connect").session(session)).andExpect(status().isOk)
@@ -131,7 +134,7 @@ class ConsoleIntegrationTest {
         assertEquals(1, count("SELECT count(*) FROM business WHERE name = 'Ama''s Closet' AND NOT agent_enabled AND whatsapp_phone_number_id IS NULL"))
         assertFalse(jdbc.sql("SELECT password_hash FROM seller_user").query(String::class.java).single().contains("long-enough"))
 
-        mvc.perform(post("/console/login").with(csrf()).param("email", "ama@shop.test").param("password", "long-enough-password"))
+        mvc.perform(post("/console/login").with(csrf()).param("email", "ama@shop.test").param("password", "long-enough-password").param("shopType", "GENERAL"))
             .andExpect(redirectedUrl("/console"))
         mvc.perform(post("/console/login").with(csrf()).param("email", "ama@shop.test").param("password", "wrong-password"))
             .andExpect(redirectedUrl("/console/login?error"))
@@ -139,7 +142,7 @@ class ConsoleIntegrationTest {
         // The same email can't sign up twice (case ignored).
         mvc.perform(
             post("/console/signup").with(csrf())
-                .param("shopName", "Other").param("displayName", "X").param("email", "ama@SHOP.test").param("password", "long-enough-password"),
+                .param("shopName", "Other").param("displayName", "X").param("email", "ama@SHOP.test").param("password", "long-enough-password").param("shopType", "GENERAL"),
         ).andExpect(status().isOk).andExpect(content().string(org.hamcrest.Matchers.containsString("already an account")))
     }
 
@@ -177,8 +180,8 @@ class ConsoleIntegrationTest {
         assertEquals(4, count("SELECT count(*) FROM variant WHERE product_id = :p AND stock = 5", "p" to id))
 
         // A confirmed order holds 3 black 41s.
-        val black41 = jdbc.sql("SELECT id FROM variant WHERE product_id = :p AND colour = 'Black' AND size = '41'").param("p", id).query(UUID::class.java).single()
-        val white42 = jdbc.sql("SELECT id FROM variant WHERE product_id = :p AND colour = 'White' AND size = '42'").param("p", id).query(UUID::class.java).single()
+        val black41 = jdbc.sql("SELECT id FROM variant WHERE product_id = :p AND option_values = '{Black,41}'").param("p", id).query(UUID::class.java).single()
+        val white42 = jdbc.sql("SELECT id FROM variant WHERE product_id = :p AND option_values = '{White,42}'").param("p", id).query(UUID::class.java).single()
         jdbc.sql("UPDATE variant SET reserved = 3 WHERE id = :v").param("v", black41).update()
         val customer = UUID.randomUUID()
         jdbc.sql("INSERT INTO customer (id, business_id, wa_user_id) VALUES (:c, :b, 'x')").param("c", customer).param("b", seller.businessId).update()
@@ -210,7 +213,7 @@ class ConsoleIntegrationTest {
         val seller = signUp("Shop", "a@shop.test")
         addProduct(seller, "Sneakers", "colours" to "Black, White", "stock" to "5")
         val id = productId(seller, "Sneakers")
-        fun variant(colour: String) = jdbc.sql("SELECT id FROM variant WHERE product_id = :p AND colour = :c").param("p", id).param("c", colour).query(UUID::class.java).single()
+        fun variant(colour: String) = jdbc.sql("SELECT id FROM variant WHERE product_id = :p AND option_values = ARRAY[:c]::text[]").param("p", id).param("c", colour).query(UUID::class.java).single()
         val black = variant("Black")
         val white = variant("White")
         // Since the page loaded, 2 black pairs were delivered (stock 5 -> 3), and an order holds 2 white pairs.
@@ -240,6 +243,211 @@ class ConsoleIntegrationTest {
                 .param("id", id.toString()).param("name", "Sneakers").param("price", "100").param("colours", "Black, White").param("stock", "6"),
         ).andExpect(redirectedUrl("/console/catalog"))
         assertEquals(1, count("SELECT count(*) FROM variant WHERE id = :v AND active AND stock = 6", "v" to white))
+    }
+
+    @Test
+    fun `a product can have any named options, up to three, and the catalog shows them (Phase C_1)`() {
+        val seller = signUp("Hair", "h@shop.test")
+        addProduct(seller, "Bone straight wig", "option1_name" to "Length", "option1_values" to "12 inch, 14 inch",
+            "option2_name" to "Texture", "option2_values" to "straight, body wave", "option3_name" to "Lace", "option3_values" to "frontal", "stock" to "2")
+        val id = productId(seller, "Bone straight wig")
+        assertEquals(1, count("SELECT count(*) FROM product WHERE id = :p AND option_names = '{Length,Texture,Lace}'", "p" to id))
+        assertEquals(4, count("SELECT count(*) FROM variant WHERE product_id = :p AND array_length(option_values, 1) = 3 AND stock = 2", "p" to id))
+        assertEquals(1, count("SELECT count(*) FROM variant WHERE product_id = :p AND option_values = '{14 inch,body wave,frontal}'", "p" to id))
+
+        val page = mvc.perform(get("/console/catalog").with(user(seller))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(page.contains("Length") && page.contains("body wave"), "options listed on the catalog page")
+
+        // Two options with the same name are refused with a reason; nothing is saved.
+        mvc.perform(
+            post("/console/products").with(user(seller)).with(csrf()).param("name", "Cap").param("price", "50")
+                .param("option1_name", "Colour").param("option1_values", "red").param("option2_name", "colour").param("option2_values", "blue"),
+        ).andExpect(redirectedUrl("/console/catalog")).andExpect(flash().attribute("error", "Each option needs a different name."))
+        assertEquals(0, count("SELECT count(*) FROM product WHERE business_id = :b AND name = 'Cap'", "b" to seller.businessId))
+    }
+
+    @Test
+    fun `selling terms are saved from the form, keep no stock for made-to-order items, and show in the list (Phase C_2)`() {
+        val seller = signUp("Bakery", "b@shop.test")
+        addProduct(seller, "Birthday cake", "option1_name" to "Flavour", "option1_values" to "chocolate, vanilla", "stock" to "5",
+            "selling_mode" to "MADE_TO_ORDER", "lead_days" to "2", "daily_cap" to "4", "details" to "Message on the cake", "price_breaks" to "3+ 90")
+        val id = productId(seller, "Birthday cake")
+        assertEquals(1, count("SELECT count(*) FROM product WHERE id = :p AND selling_mode = 'MADE_TO_ORDER' AND lead_days = 2 AND daily_cap = 4 " +
+            "AND detail_names = '{Message on the cake}' AND price_breaks = '[{\"minQty\": 3, \"priceMinor\": 9000}]'::jsonb", "p" to id))
+        assertEquals(0, count("SELECT coalesce(sum(stock), 0) FROM variant WHERE product_id = :p", "p" to id), "made to order keeps no stock")
+
+        val page = mvc.perform(get("/console/catalog").with(user(seller))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(page.contains("Made to order · ready in 2 days · up to 4 a day (4 left today)"), "terms in the product list")
+        assertTrue(page.contains("Asks for: message on the cake"))
+        val edit = mvc.perform(get("/console/catalog").param("edit", id.toString()).with(user(seller))).andReturn().response.contentAsString
+        assertTrue(edit.contains("value=\"3+ 90\"") && edit.contains("value=\"MADE_TO_ORDER\" checked"), "the edit form is filled in")
+
+        // One of a kind: each option is one piece, whatever stock was typed.
+        addProduct(seller, "Vintage jacket", "stock" to "5", "selling_mode" to "ONE_OFF")
+        assertEquals(1, count("SELECT stock FROM variant v JOIN product p ON p.id = v.product_id WHERE p.name = 'Vintage jacket'"))
+
+        // Mistakes are explained and nothing is saved.
+        mvc.perform(
+            post("/console/products").with(user(seller)).with(csrf()).param("name", "Wig").param("price", "850").param("selling_mode", "PRE_ORDER"),
+        ).andExpect(flash().attribute("error", "Say when a pre-order arrives: in how many days, or the date."))
+        assertEquals(0, count("SELECT count(*) FROM product WHERE name = 'Wig'"))
+    }
+
+    @Test
+    fun `a service and the opening hours are saved per shop (Phase C_3)`() {
+        val seller = signUp("Braids", "br@shop.test")
+        addProduct(seller, "Knotless braids", "selling_mode" to "SERVICE", "duration_minutes" to "180", "service_at" to "BOTH", "stock" to "4")
+        val id = productId(seller, "Knotless braids")
+        assertEquals(1, count("SELECT count(*) FROM product WHERE id = :p AND selling_mode = 'SERVICE' AND duration_minutes = 180 AND service_at = 'BOTH'", "p" to id))
+        assertEquals(0, count("SELECT coalesce(sum(stock), 0) FROM variant WHERE product_id = :p", "p" to id), "a service keeps no stock")
+
+        val hours = (1..7).flatMap { listOf("open_$it" to "09:00", "close_$it" to "18:00") } + listOf("closed_7" to "1", "capacity" to "2")
+        mvc.perform(post("/console/hours").with(user(seller)).with(csrf()).apply { hours.forEach { (k, v) -> param(k, v) } })
+            .andExpect(redirectedUrl("/console/settings#hours")).andExpect(flash().attribute("notice", "Saved your opening hours."))
+        assertEquals(6, count("SELECT jsonb_array_length(opening_hours) FROM business WHERE id = :b", "b" to seller.businessId))
+        assertEquals(2, count("SELECT service_capacity FROM business WHERE id = :b", "b" to seller.businessId))
+
+        val page = mvc.perform(get("/console/catalog").with(user(seller))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(page.contains("Service · 3 hours · at the shop or at home"), "terms in the product list")
+        val settings = mvc.perform(get("/console/settings").with(user(seller))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(Regex("name=\"closed_7\"[^>]*checked").containsMatchIn(settings), "Sunday shows as closed")
+        assertTrue(!Regex("name=\"closed_1\"[^>]*checked").containsMatchIn(settings), "Monday shows as open")
+
+        // A day that closes before it opens is refused and nothing changes.
+        mvc.perform(post("/console/hours").with(user(seller)).with(csrf()).param("open_1", "18:00").param("close_1", "09:00").param("capacity", "1"))
+            .andExpect(flash().attribute("error", "Monday closes before it opens."))
+        assertEquals(2, count("SELECT service_capacity FROM business WHERE id = :b", "b" to seller.businessId))
+        // Another shop's hours are untouched.
+        val other = signUp("Other", "ot@shop.test")
+        assertEquals(0, count("SELECT jsonb_array_length(opening_hours) FROM business WHERE id = :b", "b" to other.businessId))
+    }
+
+    @Test
+    fun `shop rules are saved from the Settings page per shop, and mistakes are refused (Phase C_4)`() {
+        val seller = signUp("Rules", "ru@shop.test")
+        fun save(vararg p: Pair<String, String>) =
+            mvc.perform(post("/console/settings").with(user(seller)).with(csrf()).apply { p.forEach { (k, v) -> param(k, v) } })
+        val base = arrayOf("away" to "TAKE_ORDERS", "max_same_question" to "2", "fulfilment" to "BOTH",
+            "minimum" to "50", "momo_network" to "MTN", "momo_number" to "0241234567", "momo_name" to "Ama", "hand_off_words" to "damaged, exchange", "haggling" to "HAND_OFF")
+        save(*base, "pickup_address" to "Oxford Street, Osu").andExpect(redirectedUrl("/console/settings")).andExpect(flash().attribute("notice", "Saved your shop rules."))
+        val stored = jdbc.sql("SELECT rules::text FROM business WHERE id = :b").param("b", seller.businessId).query(String::class.java).single()
+        val rules = com.orderassistant.shop.ShopRepository.rules(stored)
+        assertEquals(com.orderassistant.shop.Fulfilment.BOTH, rules.fulfilment)
+        assertEquals(5000, rules.minimumOrderMinor)
+        assertEquals(listOf("damaged", "exchange"), rules.handOffWords)
+        assertEquals("0241234567", rules.payment.momoNumber)
+        assertEquals(com.orderassistant.shop.Haggling.HAND_OFF, rules.haggling)
+
+        val page = mvc.perform(get("/console/settings").with(user(seller))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(page.contains("value=\"Oxford Street, Osu\"") && page.contains("value=\"damaged, exchange\""), "the form is filled back in")
+        assertTrue(Regex("value=\"BOTH\"[^>]*checked").containsMatchIn(page))
+        assertTrue(Regex("name=\"haggling\" value=\"HAND_OFF\"[^>]*checked").containsMatchIn(page), "the price choice is filled back in")
+
+        save(*base, "pickup_address" to "").andExpect(flash().attribute("error", "Give the pickup address customers come to."))
+        assertEquals(stored, jdbc.sql("SELECT rules::text FROM business WHERE id = :b").param("b", seller.businessId).query(String::class.java).single(), "nothing changed")
+        val other = signUp("Other", "ru2@shop.test")
+        assertEquals("{}", jdbc.sql("SELECT rules::text FROM business WHERE id = :b").param("b", other.businessId).query(String::class.java).single())
+    }
+
+    @Test
+    fun `product photos are uploaded, resized, served only to their shop, and the Status caption needs a number (Phase C_7)`() {
+        val seller = signUp("Photos", "ph@shop.test")
+        addProduct(seller, "Maxi dress")
+        val id = productId(seller, "Maxi dress")
+        val png = com.orderassistant.photos.FakeSpotter.png(1000, 800)
+        mvc.perform(multipart("/console/products/$id/photo").file(org.springframework.mock.web.MockMultipartFile("photo", "d.png", "image/png", png)).with(user(seller)).with(csrf()))
+            .andExpect(redirectedUrl("/console/catalog?edit=$id")).andExpect(flash().attribute("notice", "Photo saved."))
+        val served = mvc.perform(get("/console/products/$id/photo").with(user(seller))).andExpect(status().isOk).andExpect(content().contentType("image/jpeg"))
+            .andReturn().response.contentAsByteArray
+        assertEquals(512, javax.imageio.ImageIO.read(served.inputStream()).width)
+        mvc.perform(multipart("/console/products/$id/photo").file(org.springframework.mock.web.MockMultipartFile("photo", "x.txt", "text/plain", "hi".toByteArray())).with(user(seller)).with(csrf()))
+            .andExpect(flash().attribute("error", "That file isn't a photo we can read. Use a JPEG or PNG."))
+
+        val page = mvc.perform(get("/console/catalog").param("edit", id.toString()).with(user(seller))).andReturn().response.contentAsString
+        assertTrue(page.contains("Connect your WhatsApp number to get a tap-to-order link"))
+        jdbc.sql("INSERT INTO whatsapp_account (business_id, phone_number_id, display_phone, connected_via) VALUES (:b, '1000009', '+233 24 000 0001', 'MANUAL')")
+            .param("b", seller.businessId).update()
+        val linked = mvc.perform(get("/console/catalog").param("edit", id.toString()).with(user(seller))).andReturn().response.contentAsString
+        assertTrue(linked.contains("Tap to order: https://wa.me/233240000001?text=Hi%21%20I%27d%20like%20to%20order%20Maxi%20dress"), "the caption carries the link")
+
+        val other = signUp("Other photos", "ph2@shop.test")
+        mvc.perform(get("/console/products/$id/photo").with(user(other))).andExpect(status().isNotFound)
+        mvc.perform(multipart("/console/products/$id/photo").file(org.springframework.mock.web.MockMultipartFile("photo", "d.png", "image/png", png)).with(user(other)).with(csrf()))
+            .andExpect(flash().attribute("error", "That product isn't in your shop any more."))
+        mvc.perform(post("/console/products/$id/photo/remove").with(user(seller)).with(csrf())).andExpect(flash().attribute("notice", "Photo removed."))
+        assertEquals(0, count("SELECT count(*) FROM product_photo"))
+    }
+
+    @Test
+    fun `a shop-type preset fills a new shop's settings, and later only what the seller hasn't set (Phase C_6)`() {
+        val food = signUp("Akos Kitchen", "food@shop.test", "FOOD")
+        fun col(c: String, b: java.util.UUID) = jdbc.sql("SELECT $c::text FROM business WHERE id = :b").param("b", b).query(String::class.java).single()
+        assertEquals("FOOD", col("shop_type", food.businessId))
+        assertEquals("10:00", com.orderassistant.shop.ShopRepository.rules(col("rules", food.businessId)).cutOff)
+        assertTrue(col("messages", food.businessId).contains("what you'd like to eat"))
+        assertTrue(col("opening_hours", food.businessId).contains("08:00"))
+        val catalog = mvc.perform(get("/console/catalog").with(user(food))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(catalog.contains("placeholder=\"e.g. Jollof with chicken\""), "the product form suggests this kind of product")
+        assertTrue(Regex("value=\"MADE_TO_ORDER\"[^>]*checked").containsMatchIn(catalog))
+
+        // A shop with its own cut-off, greeting and hours: applying Services fills only the rest.
+        val own = signUp("Own ways", "own@shop.test")
+        jdbc.sql("UPDATE business SET rules = '{\"cutOff\":\"12:00\"}', messages = '{\"GREETING\":\"Hello from us!\"}', opening_hours = '[{\"day\":1,\"open\":\"10:00\",\"close\":\"14:00\"}]' WHERE id = :b")
+            .param("b", own.businessId).update()
+        mvc.perform(post("/console/settings/preset").with(user(own)).with(csrf()).param("type", "SERVICES")).andExpect(redirectedUrl("/console/settings"))
+        val rules = com.orderassistant.shop.ShopRepository.rules(col("rules", own.businessId))
+        assertEquals("12:00", rules.cutOff)
+        assertEquals(listOf("reschedule"), rules.handOffWords)
+        assertTrue(col("messages", own.businessId).contains("Hello from us!"))
+        assertTrue(col("opening_hours", own.businessId).contains("14:00") && !col("opening_hours", own.businessId).contains("18:00"))
+        assertEquals("POLITE", com.orderassistant.shop.ShopRepository.wording(col("voice", own.businessId), null).voice.tone.name)
+        assertEquals("SERVICES", col("shop_type", own.businessId))
+
+        mvc.perform(post("/console/signup").with(csrf()).param("shopName", "No type").param("displayName", "X").param("email", "nt@shop.test")
+            .param("password", "long-enough-password")).andExpect(status().isOk).andExpect(model().attribute("error", "Choose what kind of shop you have."))
+    }
+
+    @Test
+    fun `a sample shop's catalog seeds its selling terms and its shop type's preset (Phase C_6)`() {
+        val seller = signUp("Braids sample", "seed@shop.test")
+        val catalog = com.orderassistant.catalog.Catalog.load(java.nio.file.Path.of("eval/catalogs/services.json"))
+        assertTrue(com.orderassistant.security.TenantContext.asSystem(seller.businessId) { shops.seedIfEmpty(seller.businessId, catalog, 5, 2000, null, null) })
+        assertEquals(240, jdbc.sql("SELECT duration_minutes FROM product WHERE business_id = :b AND code = 'KNOTLESS'").param("b", seller.businessId).query(Int::class.java).single())
+        assertEquals(0, count("SELECT coalesce(sum(stock), 0) FROM variant WHERE business_id = :b", "b" to seller.businessId), "services keep no stock")
+        assertEquals("SERVICES", jdbc.sql("SELECT shop_type FROM business WHERE id = :b").param("b", seller.businessId).query(String::class.java).single())
+    }
+
+    @Test
+    fun `messages and voice are saved per shop, refused without needed placeholders, previewed and reset (Phase C_5)`() {
+        val seller = signUp("Words", "wo@shop.test")
+        fun stored() = jdbc.sql("SELECT messages::text FROM business WHERE id = :b").param("b", seller.businessId).query(String::class.java).single()
+        mvc.perform(post("/console/messages/CONFIRMED").with(user(seller)).with(csrf()).param("text", "Medaase! {total}."))
+            .andExpect(flash().attribute("error", "Order confirmed: Keep {payment}: it's filled in from your shop's records, so the customer sees the right payment."))
+        assertEquals("{}", stored())
+        mvc.perform(post("/console/messages/CONFIRMED").with(user(seller)).with(csrf()).param("text", "Medaase! {total}.{payment}"))
+            .andExpect(redirectedUrl("/console/messages?open=confirmed#confirmed"))
+        assertTrue(stored().contains("Medaase! {total}.{payment}"))
+
+        val preview = mvc.perform(post("/console/messages/GREETING/preview").with(user(seller)).with(csrf()).param("text", "Akwaaba to {shop}!"))
+            .andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(preview.contains("Akwaaba to Words!"), preview)
+        val bad = mvc.perform(post("/console/messages/GREETING/preview").with(user(seller)).with(csrf()).param("text", "Hi {name}"))
+            .andReturn().response.contentAsString
+        assertTrue(bad.contains("isn&#39;t something this message can fill in") || bad.contains("isn't something this message can fill in"), bad)
+
+        mvc.perform(post("/console/messages/voice").with(user(seller)).with(csrf())
+            .param("bot_name", "Ama").param("tone", "PLAYFUL").param("emoji", "NONE").param("language", "MATCH").param("sign_off", "– Ama"))
+            .andExpect(flash().attribute("notice", "Saved your assistant's voice."))
+        val page = mvc.perform(get("/console/messages").with(user(seller))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(page.contains("value=\"Ama\"") && page.contains("Your wording"), "voice and wording are shown back")
+        assertTrue(Regex("value=\"PLAYFUL\"[^>]*checked").containsMatchIn(page))
+
+        mvc.perform(post("/console/messages/CONFIRMED/reset").with(user(seller)).with(csrf())).andExpect(redirectedUrl("/console/messages?open=confirmed#confirmed"))
+        assertEquals("{}", stored())
+        mvc.perform(post("/console/messages/NOPE").with(user(seller)).with(csrf()).param("text", "x")).andExpect(status().isNotFound)
+
+        val other = signUp("Other words", "wo2@shop.test")
+        assertEquals("{}", jdbc.sql("SELECT voice::text FROM business WHERE id = :b").param("b", other.businessId).query(String::class.java).single())
     }
 
     @Test
@@ -485,14 +693,14 @@ class ConsoleIntegrationTest {
         mvc.perform(get("/favicon.ico").session(session).header("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"))
             .andExpect { assertTrue(it.response.status != 302, "favicon is public, not a login redirect") }
         mvc.perform(get("/favicon.svg")).andExpect(status().isOk)
-        mvc.perform(post("/console/login").session(session).with(csrf()).param("email", "ama@shop.test").param("password", "long-enough-password"))
+        mvc.perform(post("/console/login").session(session).with(csrf()).param("email", "ama@shop.test").param("password", "long-enough-password").param("shopType", "GENERAL"))
             .andExpect(redirectedUrl("/console"))
 
         // A page the seller opened while logged out is where they land.
         val second = org.springframework.mock.web.MockHttpSession()
         mvc.perform(get("/console/orders").session(second).accept(MediaType.TEXT_HTML)).andExpect(redirectedUrl("/console/login"))
         mvc.perform(get("/favicon.ico").session(second).accept(MediaType.ALL))
-        mvc.perform(post("/console/login").session(second).with(csrf()).param("email", "ama@shop.test").param("password", "long-enough-password"))
+        mvc.perform(post("/console/login").session(second).with(csrf()).param("email", "ama@shop.test").param("password", "long-enough-password").param("shopType", "GENERAL"))
             .andExpect { assertTrue(it.response.redirectedUrl!!.contains("/console/orders"), it.response.redirectedUrl) }
     }
 
@@ -645,7 +853,7 @@ class ConsoleIntegrationTest {
         }
 
         val page = mvc.perform(get("/console/insights").with(user(ama))).andExpect(status().isOk).andReturn().response.contentAsString
-        assertTrue(page.contains("Akosua&#39;s sneakers black, size 42") && page.contains("Jordan 4") && page.contains("Tamale"))
+        assertTrue(page.contains("Akosua&#39;s sneakers (black, 42)") && page.contains("Jordan 4") && page.contains("Tamale"))
         assertTrue(page.contains("Esi Waits") && page.contains("Yaa Quiet") && page.contains("Last wrote over 24 h ago"))
         assertFalse(page.contains("Kofi secret item") || page.contains("Kofi&#39;s customer"), "another shop's insights leaked")
 

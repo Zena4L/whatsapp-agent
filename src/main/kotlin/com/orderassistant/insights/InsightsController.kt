@@ -40,6 +40,7 @@ class InsightsController(
     private val service: OrderService,
     private val replies: SellerReplies,
     private val businesses: BusinessRepository,
+    private val shops: com.orderassistant.shop.ShopRepository,
     @Value("\${app.insights.stale-cart-after:PT2H}") private val staleCartAfter: Duration,
 ) {
 
@@ -81,7 +82,7 @@ class InsightsController(
             return BACK
         }
         val business = checkNotNull(businesses.findById(shop)) { "Seller's business is gone" }
-        val nudge = ReplyComposer(ShopContext(business, null, null, emptyList(), emptyList())).followUp(order)
+        val nudge = ReplyComposer(ShopContext(business, null, null, emptyList(), emptyList()).withWording(shops.wording(shop))).followUp(order)
         val result = replies.followUp(shop, detail.customerId, seller.userId, nudge.content, nudge.buttons, orderId)
         when (result) {
             SendResult.Sent -> flash.addFlashAttribute("notice", "Reminder sent to ${detail.customer}. If they tap Confirm, the order shows under Confirmed.")

@@ -1,0 +1,14 @@
+{
+  "_comment": "Synthetic sample shop for the Food and drinks preset (Phase C.6). Prices in GHS.",
+  "businessName": "Auntie Akos Kitchen (sample)",
+  "currency": "GHS",
+  "shopType": "FOOD",
+  "deliveryAreas": ["Madina", "East Legon", "Adenta", "Osu", "Spintex"],
+  "products": [
+    { "id": "JOL-CHK", "name": "Jollof with chicken", "aliases": ["jollof", "jollof rice", "rice and chicken"], "options": [{ "name": "Portion", "values": ["Regular", "Large"] }], "price": 60, "selling": { "mode": "MADE_TO_ORDER", "leadDays": 0, "dailyCap": 40 } },
+    { "id": "WAAKYE", "name": "Waakye special", "aliases": ["waakye"], "options": [{ "name": "Portion", "values": ["Regular", "Large"] }], "price": 45, "selling": { "mode": "MADE_TO_ORDER", "leadDays": 0 } },
+    { "id": "KEL-PLT", "name": "Kelewele", "aliases": ["spicy plantain", "kelewele"], "price": 25, "selling": { "mode": "MADE_TO_ORDER", "leadDays": 0 } },
+    { "id": "BDAY-CAKE", "name": "Birthday cake", "aliases": ["cake"], "options": [{ "name": "Size", "values": ["6 inch", "8 inch", "10 inch"] }, { "name": "Flavour", "values": ["Vanilla", "Chocolate", "Red velvet"] }], "price": 250, "selling": { "mode": "MADE_TO_ORDER", "leadDays": 2, "details": ["Message on the cake"] } },
+    { "id": "SOBOLO", "name": "Sobolo", "aliases": ["bissap", "zobo"], "options": [{ "name": "Bottle", "values": ["500ml", "1 litre"] }], "price": 15 }
+  ]
+}

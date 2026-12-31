@@ -9,8 +9,11 @@ import org.springframework.transaction.annotation.Transactional
 import tools.jackson.databind.ObjectMapper
 import java.util.UUID
 
-/** One product the customer talked about in a turn, as stored in `conversation_turn.products`. */
-data class TurnProduct(val code: String?, val mention: String?, val colour: String?, val size: String?, val qty: Int)
+/**
+ * One product the customer talked about in a turn, as stored in `conversation_turn.products`: the option values and
+ * size as understood (Phase C.1; rows from before it have `colour` instead of `options`).
+ */
+data class TurnProduct(val code: String?, val mention: String?, val options: List<String>, val size: String?, val qty: Int)
 
 /** What a turn meant, for the seller's insights (Phase I). Built in pure code from the turn's analysis. */
 data class TurnRecord(
@@ -26,16 +29,21 @@ data class TurnRecord(
         /** [analysis] is null for button taps, which have no intent. */
         fun of(route: Route, analysis: TurnAnalysis?, orderId: UUID?): TurnRecord {
             val products = analysis?.intent?.items.orEmpty().map {
-                TurnProduct(it.productId, it.mention.takeIf(String::isNotBlank), it.variant, it.size, it.qty)
+                TurnProduct(it.productId, it.mention.takeIf(String::isNotBlank), it.options, it.size, it.qty)
             }
             val (kind, detail) = when (val m = analysis?.missing) {
                 null -> null to null
                 Missing.Unclear -> "UNCLEAR" to null
                 is Missing.Product -> "PRODUCT" to m.mention
-                is Missing.Colour -> "COLOUR" to m.productCode
-                is Missing.Size -> "SIZE" to m.productCode
-                is Missing.Stock -> "STOCK" to listOf(m.productCode, m.colour.orEmpty(), m.size.orEmpty()).joinToString("|")
+                is Missing.Option -> "OPTION" to "${m.productCode}|${m.option}"
+                is Missing.Stock -> "STOCK" to (listOf(m.productCode) + m.values).joinToString("|")
+                is Missing.FullToday -> "FULL_TODAY" to m.productCode
+                is Missing.ServicePlace -> "PLACE" to m.productCode
+                is Missing.Slot -> "SLOT" to m.productCode
+                is Missing.Detail -> "DETAIL" to "${m.productCode}|${m.name}"
                 Missing.Location -> "LOCATION" to null
+                Missing.Fulfilment -> "FULFIL" to null
+                is Missing.BelowMinimum -> "BELOW_MINIMUM" to m.subtotalMinor.toString()
                 is Missing.NotServed -> "NOT_SERVED" to m.place
             }
             return TurnRecord(

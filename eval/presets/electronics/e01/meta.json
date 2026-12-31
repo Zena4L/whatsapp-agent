@@ -1,0 +1,28 @@
+{
+  "id": "e01",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "IP13",
+        "variant": "UK-used",
+        "size": "256GB",
+        "qty": 1
+      }
+    ],
+    "delivery": {
+      "location": "Kumasi",
+      "time": null
+    }
+  }
+}

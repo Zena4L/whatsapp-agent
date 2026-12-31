@@ -71,6 +71,8 @@ data class SignupForm(
     var displayName: String = "",
     var email: String = "",
     var password: String = "",
+    /** Phase C.6: a [com.orderassistant.shop.ShopType] name; its preset fills the new shop's settings. */
+    var shopType: String = "",
 )
 
 class SignupException(message: String) : RuntimeException(message)
@@ -87,6 +89,7 @@ class SignupService(
         val shopName = form.shopName.trim()
         val email = form.email.trim()
         if (shopName.isEmpty()) throw SignupException("Enter your shop's name.")
+        val type = com.orderassistant.shop.ShopType.of(form.shopType) ?: throw SignupException("Choose what kind of shop you have.")
         if (form.displayName.isBlank()) throw SignupException("Enter your name.")
         if (!emailPattern.matches(email)) throw SignupException("Enter a valid email address.")
         if (form.password.length < MIN_PASSWORD) throw SignupException("Use a password of at least $MIN_PASSWORD characters.")
@@ -94,17 +97,18 @@ class SignupService(
         if (form.password.toByteArray(Charsets.UTF_8).size > MAX_PASSWORD_BYTES) throw SignupException("Use a password of at most $MAX_PASSWORD_BYTES characters.")
         val hash = encoder.encode(form.password)!!
         return try {
-            platform.run { create(shopName, email, form.displayName, hash) }
+            platform.run { create(shopName, email, form.displayName, hash, type) }
         } catch (e: DuplicateKeyException) {
             // Two sign-ups with the same email at the same moment: the unique index catches the second.
             throw SignupException(EMAIL_TAKEN)
         }
     }
 
-    private fun create(shopName: String, email: String, displayName: String, hash: String): SellerPrincipal {
+    private fun create(shopName: String, email: String, displayName: String, hash: String, type: com.orderassistant.shop.ShopType): SellerPrincipal {
         if (users.emailTaken(email)) throw SignupException(EMAIL_TAKEN)
         val businessId = UUID.randomUUID()
         jdbc.sql("INSERT INTO business (id, name, agent_enabled) VALUES (:id, :n, FALSE)").param("id", businessId).param("n", shopName).update()
+        com.orderassistant.shop.Presets.apply(jdbc, businessId, com.orderassistant.shop.Presets.of(type))
         val userId = users.insert(businessId, email, displayName, hash)
         return SellerPrincipal(userId, businessId, email, displayName.trim(), null)
     }

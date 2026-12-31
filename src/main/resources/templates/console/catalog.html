@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
-<head><title>Products &amp; delivery · Order Assistant</title></head>
+<head><title>Products &amp; delivery · ChatCounter</title></head>
 <body>
 <section>
   <div class="page-head">
@@ -26,17 +26,18 @@
         <ul class="products" th:unless="${shop.products.isEmpty()}">
           <li class="product" th:each="p : ${shop.products}">
             <div>
+              <img class="product-thumb" th:if="${withPhotos.contains(p.id)}" th:src="@{/console/products/{id}/photo(id=${p.id})}" alt="" width="48" height="48">
               <div class="product-name" th:text="${p.name}">Name</div>
               <div class="product-meta">
-                <span th:if="${!p.colours.isEmpty()}" th:text="|Colours: ${#strings.listJoin(p.colours, ', ')}|"></span>
-                <span th:if="${!p.sizes.isEmpty()}" th:text="|Sizes: ${#strings.listJoin(p.sizes, ', ')}|"></span>
-                <span th:text="|${p.available()} available|"></span>
+                <span th:each="o : ${p.options}" th:text="|${o.name}: ${#strings.listJoin(o.values, ', ')}|">Colour: Black</span>
+                <span th:if="${p.mode.tracksStock}" th:text="|${p.available()} available|"></span>
+                <span class="terms" th:each="t : ${terms.of(p)}" th:text="${t}">Made to order</span>
               </div>
             </div>
             <div class="product-price" th:text="${money.format(p.priceMinor)}">GHS 0</div>
-            <div class="chips">
+            <div class="chips" th:if="${p.mode.tracksStock}">
               <span class="chip" th:each="v : ${p.variants}" th:classappend="${v.available <= 0} ? 'out'"
-                    th:text="|${v.colour ?: ''}${v.colour != null and v.size != null ? ' ' : ''}${v.size ?: ''}${v.colour == null and v.size == null ? 'Stock' : ''}: ${v.available}|">M: 3</span>
+                    th:text="|${p.label(v)}: ${v.available}|">M: 3</span>
             </div>
             <div class="product-actions">
               <a class="btn btn-ghost btn-sm" th:href="@{/console/catalog(edit=${p.id})}">Edit</a>
@@ -102,30 +103,78 @@
         <div class="card-head">
           <div>
             <h2 th:text="${editing} ? |Edit ${editing.name}| : 'Add a product'">Add a product</h2>
-            <p th:unless="${editing}">Colours and sizes are optional. Every combination gets the same starting stock.</p>
+            <p th:unless="${editing}">Options are optional: up to 3, such as Colour, Size, Length, Flavour or Storage. Every combination gets the same starting stock. Food, made-to-order and pre-order items need no stock.</p>
           </div>
         </div>
         <input type="hidden" name="id" th:if="${editing}" th:value="${editing.id}">
         <div class="fields">
           <div class="field wide"><label for="p-name">Name</label>
-            <input id="p-name" name="name" type="text" required th:value="${editing?.name}" placeholder="e.g. Air Max sneakers"></div>
+            <input id="p-name" name="name" type="text" required th:value="${editing?.name}" th:placeholder="${suggested != null} ? |e.g. ${suggested.example}| : 'e.g. Air Max sneakers'"></div>
           <div class="field"><label for="p-price">Price</label>
             <div class="input-prefix"><span th:text="${shop.business.currency}">GHS</span>
               <input id="p-price" name="price" type="text" inputmode="decimal" required th:value="${editing != null ? money.major(editing.priceMinor) : ''}" placeholder="450"></div></div>
-          <div class="field"><label for="p-stock" th:text="${editing} ? 'Stock for new options' : 'Stock for each option'">Stock</label>
+          <div class="field only-stock"><label for="p-stock" th:text="${editing} ? 'Stock for new options' : 'Stock for each option'">Stock</label>
             <input id="p-stock" name="stock" type="number" min="0" th:value="${editing} ? 0 : 5"></div>
-          <div class="field wide"><label for="p-colours">Colours <span class="muted">(optional)</span></label>
-            <input id="p-colours" name="colours" type="text" th:value="${editing != null ? #strings.listJoin(editing.colours, ', ') : ''}" placeholder="Black, White"></div>
-          <div class="field wide"><label for="p-sizes">Sizes <span class="muted">(optional)</span></label>
-            <input id="p-sizes" name="sizes" type="text" th:value="${editing != null ? #strings.listJoin(editing.sizes, ', ') : ''}" placeholder="40, 41, 42"></div>
+          <fieldset class="field wide option-rows">
+            <legend>Options <span class="muted">(optional)</span></legend>
+            <div class="option-row" th:each="row, it : ${optionRows}">
+              <label class="sr-only" th:for="|p-option${it.count}-name|" th:text="|Option ${it.count} name|">Option 1 name</label>
+              <input th:id="|p-option${it.count}-name|" th:name="|option${it.count}_name|" type="text" maxlength="30"
+                     th:value="${row.name}" th:placeholder="${row.namePlaceholder}">
+              <label class="sr-only" th:for="|p-option${it.count}-values|" th:text="|Option ${it.count} choices|">Option 1 choices</label>
+              <input th:id="|p-option${it.count}-values|" th:name="|option${it.count}_values|" type="text"
+                     th:value="${row.values}" th:placeholder="${row.valuesPlaceholder}">
+            </div>
+            <span class="small muted">Name the option, then list its choices separated by commas.</span>
+          </fieldset>
+          <fieldset class="field wide selling">
+            <legend>How is it sold?</legend>
+            <div class="options">
+              <label class="option" th:each="m : ${modes}">
+                <input type="radio" name="selling_mode" th:value="${m.value}" th:checked="${selling.mode == m.value}">
+                <span><strong th:text="${m.label}">From stock</strong><span class="hint" th:text="${m.hint}"></span></span>
+              </label>
+            </div>
+            <div class="mode-fields made-to-order">
+              <div class="field"><label for="p-lead">Ready in (days)</label>
+                <input id="p-lead" name="lead_days" type="number" min="0" max="365" th:value="${selling.leadDays}" placeholder="2"></div>
+              <div class="field"><label for="p-cap">Most per day <span class="muted">(optional)</span></label>
+                <input id="p-cap" name="daily_cap" type="number" min="1" th:value="${selling.dailyCap}" placeholder="No limit"></div>
+            </div>
+            <div class="mode-fields pre-order">
+              <div class="field"><label for="p-arrives">Arrives in (days)</label>
+                <input id="p-arrives" name="arrives_in_days" type="number" min="1" max="365" th:value="${selling.arrivesInDays}" placeholder="14"></div>
+              <div class="field"><label for="p-arrives-on">Or on this date</label>
+                <input id="p-arrives-on" name="arrives_on" type="date" th:value="${selling.arrivesOn}"></div>
+              <div class="field"><label for="p-deposit">Deposit first (%)</label>
+                <input id="p-deposit" name="deposit_percent" type="number" min="0" max="100" th:value="${selling.depositPercent}" placeholder="50"></div>
+            </div>
+            <div class="mode-fields service">
+              <div class="field"><label for="p-minutes">Takes (minutes)</label>
+                <input id="p-minutes" name="duration_minutes" type="number" min="5" max="1440" step="5" th:value="${selling.durationMinutes}" placeholder="180"></div>
+              <div class="field"><label for="p-at">Where</label>
+                <select id="p-at" name="service_at">
+                  <option value="SHOP" th:selected="${selling.serviceAt == 'SHOP'}">At the shop</option>
+                  <option value="HOME" th:selected="${selling.serviceAt == 'HOME'}">At the customer's home</option>
+                  <option value="BOTH" th:selected="${selling.serviceAt == 'BOTH'}">Either, customer chooses</option>
+                </select></div>
+              <p class="small muted wide">Customers pick a free time from your <a th:href="@{/console/settings#hours}">opening hours</a>. Home visits only go to your delivery areas, for the area's fee.</p>
+            </div>
+          </fieldset>
+          <div class="field wide"><label for="p-details">Details to ask each customer <span class="muted">(optional)</span></label>
+            <input id="p-details" name="details" type="text" maxlength="200" th:value="${selling.details}" th:placeholder="${suggested?.details} ?: 'e.g. Message on the cake, Name on the jersey'">
+            <span class="small muted">The assistant asks for each one and keeps the customer's words exactly. Up to 3, separated by commas.</span></div>
+          <div class="field wide not-service"><label for="p-breaks">Quantity prices <span class="muted">(optional)</span></label>
+            <input id="p-breaks" name="price_breaks" type="text" maxlength="120" th:value="${selling.priceBreaks}" placeholder="e.g. 6+ 20, 12+ 18">
+            <span class="small muted">"6+ 20" means 6 or more in one order cost 20 each.</span></div>
           <div class="field wide"><label for="p-aliases">Other names customers use <span class="muted">(optional)</span></label>
             <input id="p-aliases" name="aliases" type="text" th:value="${editing != null ? #strings.listJoin(editing.aliases, ', ') : ''}" placeholder="airmax, nike"></div>
         </div>
-        <div class="stack" th:if="${editing != null and !editing.variants.isEmpty()}">
+        <div class="stack only-stock" th:if="${editing != null and !editing.variants.isEmpty() and editing.mode.tracksStock}">
           <span class="label">Stock now</span>
           <div class="variant-grid">
             <label th:each="v : ${editing.variants}">
-              <span th:text="${v.colour == null and v.size == null} ? 'Stock' : |${v.colour ?: ''} ${v.size ?: ''}|">Black 41</span>
+              <span th:text="${editing.label(v)}">Black 41</span>
               <input type="number" min="0" th:name="|stock_${v.id}|" th:value="${v.stock}">
               <input type="hidden" th:name="|shown_${v.id}|" th:value="${v.stock}">
               <span class="reserved" th:if="${v.reserved > 0}" th:text="|${v.reserved} on confirmed orders|"></span>
@@ -138,9 +187,34 @@
         </div>
       </form>
 
+      <div class="card stack" id="photo" th:if="${editing}">
+        <div class="card-head">
+          <div><h2>Photo and Status link</h2><p>When a customer sends a picture ("how much is this?"), the assistant compares it with your product photos. Prices and stock still come from your list.</p></div>
+        </div>
+        <div class="photo-row">
+          <img class="product-photo" th:if="${withPhotos.contains(editing.id)}" th:src="@{/console/products/{id}/photo(id=${editing.id})}" th:alt="|Photo of ${editing.name}|">
+          <span class="muted small" th:unless="${withPhotos.contains(editing.id)}">No photo yet.</span>
+          <form method="post" enctype="multipart/form-data" class="stack" th:action="@{/console/products/{id}/photo(id=${editing.id})}">
+            <input type="file" name="photo" accept="image/jpeg,image/png" required th:attr="aria-label=|Photo of ${editing.name}|">
+            <div class="row">
+              <button class="btn btn-secondary btn-sm" type="submit" th:text="${withPhotos.contains(editing.id)} ? 'Replace photo' : 'Add photo'">Add photo</button>
+            </div>
+          </form>
+          <form method="post" th:if="${withPhotos.contains(editing.id)}" th:action="@{/console/products/{id}/photo/remove(id=${editing.id})}">
+            <button class="btn btn-ghost btn-sm" type="submit">Remove photo</button>
+          </form>
+        </div>
+        <div class="field" th:if="${orderCaption}">
+          <label for="order-caption">Caption for your Status</label>
+          <textarea id="order-caption" readonly rows="3" th:text="${orderCaption}"></textarea>
+          <span class="hint">Post the photo on your Status with this caption. Tapping the link opens a chat with your number and the product already named.</span>
+        </div>
+        <p class="muted small" th:unless="${orderCaption}">Connect your WhatsApp number to get a tap-to-order link for your Status.</p>
+      </div>
+
       <form class="card" method="post" enctype="multipart/form-data" th:action="@{/console/products/import}">
         <div class="card-head">
-          <div><h2>Import a spreadsheet</h2><p>A CSV file with columns name, price, colours, sizes, stock. Products with the same name are updated.</p></div>
+          <div><h2>Import a spreadsheet</h2><p>A CSV file with columns name, price, colours, sizes, stock, and any other option as a column named like "option: Length". Products with the same name are updated.</p></div>
         </div>
         <input type="file" name="file" accept=".csv,text/csv" required aria-label="CSV file">
         <div class="row">

@@ -1,9 +1,11 @@
 package com.orderassistant.exports
 
+import com.orderassistant.shop.LineDetail
 import org.springframework.context.annotation.Profile
 import com.orderassistant.shop.CONFIRMED_STATUSES
 import com.orderassistant.shop.PAYMENT_RECEIVED
 import com.orderassistant.sql.instant
+import com.orderassistant.sql.strings
 import com.orderassistant.sql.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.access.prepost.PreAuthorize
@@ -21,9 +23,11 @@ data class CustomerExport(
 
 data class OrderLineExport(
     val orderId: UUID, val createdAt: Instant, val status: String, val customer: String?, val phone: String?,
-    val product: String?, val colour: String?, val size: String?, val qty: Int, val unitPriceMinor: Long,
+    val product: String?, val options: String?, val qty: Int, val unitPriceMinor: Long,
     val deliveryFeeMinor: Long, val totalMinor: Long, val paidMinor: Long,
     val region: String?, val location: String?, val byBus: Boolean,
+    /** "Message on the cake: Happy birthday Ama" (Phase C.2 custom details), null when none. */
+    val details: String? = null,
 )
 
 /**
@@ -67,7 +71,7 @@ class ExportsRepository(private val jdbc: JdbcClient) {
         var spec = jdbc.sql(
             """
             SELECT o.id, o.created_at, o.status, coalesce(c.display_name, c.phone, c.wa_user_id) AS who, c.phone,
-                   p.name AS product, v.colour, v.size, coalesce(i.qty, 0) AS qty, coalesce(i.unit_price_minor, 0) AS unit,
+                   p.name AS product, p.option_names, v.option_values, coalesce(i.details, '[]'::jsonb)::text AS details, coalesce(i.qty, 0) AS qty, coalesce(i.unit_price_minor, 0) AS unit,
                    o.delivery_fee_minor, o.total_minor, o.delivery_region, o.delivery_location, o.delivery_by_bus,
                    (SELECT coalesce(sum(pm.amount_minor), 0) FROM payment pm WHERE pm.order_id = o.id AND pm.status IN (:received)) AS paid
             FROM customer_order o
@@ -82,13 +86,23 @@ class ExportsRepository(private val jdbc: JdbcClient) {
         if (from != null) spec = spec.param("from", Timestamp.from(from)).param("to", Timestamp.from(to!!))
         return spec.query { rs, _ ->
             OrderLineExport(rs.getObject("id", UUID::class.java), rs.instant("created_at")!!, rs.getString("status"), rs.getString("who"),
-                rs.getString("phone"), rs.getString("product"), rs.getString("colour"), rs.getString("size"), rs.getInt("qty"),
+                rs.getString("phone"), rs.getString("product"), optionsText(rs.strings("option_names"), rs.strings("option_values")), rs.getInt("qty"),
                 rs.getLong("unit"), rs.getLong("delivery_fee_minor"), rs.getLong("total_minor"), rs.getLong("paid"),
-                rs.getString("delivery_region"), rs.getString("delivery_location"), rs.getBoolean("delivery_by_bus"))
+                rs.getString("delivery_region"), rs.getString("delivery_location"), rs.getBoolean("delivery_by_bus"),
+                detailsText(mapper.readValue(rs.getString("details"), Array<LineDetail>::class.java).toList()))
         }.list()
     }
 
     companion object {
+        private val mapper = tools.jackson.module.kotlin.jacksonObjectMapper()
+
+        /** "Message on the cake: Happy birthday Ama; Name: Kofi" for the export's Details column. */
+        fun detailsText(details: List<LineDetail>): String? = details.joinToString("; ") { "${it.name}: ${it.value}" }.ifEmpty { null }
+
+        /** "Colour: Black; Size: 42" for the export's Options column; null for a product without options. */
+        fun optionsText(names: List<String>, values: List<String>): String? =
+            values.mapIndexed { i, v -> names.getOrNull(i)?.let { "$it: $v" } ?: v }.joinToString("; ").ifEmpty { null }
+
         const val CAN_EXPORT = "hasAuthority('INSIGHTS_VIEW') and @tenant.owns(#businessId)"
         val CONFIRMED = CONFIRMED_STATUSES
         /** Enough for a small shop's whole history; keeps one download bounded. */

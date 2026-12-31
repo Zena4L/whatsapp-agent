@@ -17,7 +17,7 @@ class IntentExtractorTest {
     fun `uses temperature 0, includes catalog and message, never prices`() {
         val context = FakeOperationContext.create()
         val expected = CustomerIntent(
-            IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "42", 2)),
+            IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", listOf("black"), "42", 2)),
             "Madina", "Saturday", emptyList(), 0.9,
         )
         context.expectResponse(expected)

@@ -18,8 +18,7 @@ class ProductCsvTest {
         val (a, b) = result.products
         assertEquals("Air Max, the classic", a.name)
         assertEquals(45000, a.priceMinor)
-        assertEquals(listOf("40", "41"), a.sizes)
-        assertEquals(listOf("Black", "White"), a.colours)
+        assertEquals(listOf("Colour" to listOf("Black", "White"), "Size" to listOf("40", "41")), a.options)
         assertEquals(5, a.stock)
         assertEquals("Bag \"XL\"", b.name)
         assertEquals(120050, b.priceMinor)
@@ -53,5 +52,11 @@ class ProductCsvTest {
         assertNull(ProductCsv.parsePrice("2 for 100"), "words around a number are not a price")
         assertNull(ProductCsv.parsePrice("1,20"))
         assertNull(ProductCsv.parsePrice("999999999"), "over the price ceiling")
+    }
+
+    @Test
+    fun `any option can be a column named option colon name`() {
+        val r = ProductCsv.parse("name,price,option: Length,Option: Texture\nBob wig,500,12 inch;14 inch,Straight|Body wave\n")
+        assertEquals(listOf("Length" to listOf("12 inch", "14 inch"), "Texture" to listOf("Straight", "Body wave")), r.products.single().options)
     }
 }

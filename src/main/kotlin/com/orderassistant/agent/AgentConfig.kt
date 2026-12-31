@@ -27,5 +27,6 @@ class AgentConfig {
         platform: AgentPlatform, shops: ShopRepository, states: ConversationStateRepository, orders: OrderService,
         messages: MessageLogRepository, client: WhatsAppClient, conversations: MessageLogConversationFactory, props: AgentProperties,
         customers: com.orderassistant.messaging.CustomerRepository, voice: com.orderassistant.listening.VoiceNotes,
-    ) = AgentRunner(platform, shops, states, orders, messages, client, conversations, props, customers, voice)
+        photos: com.orderassistant.photos.CustomerPhotos,
+    ) = AgentRunner(platform, shops, states, orders, messages, client, conversations, props, customers, voice, photos)
 }

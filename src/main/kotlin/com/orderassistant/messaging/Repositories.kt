@@ -154,6 +154,19 @@ class MessageLogRepository(private val jdbc: JdbcClient) {
             .param("p", productId).param("o", orderId).param("by", sentBy).param("seller", sellerUserId).update()
     }
 
+    /**
+     * Phase C.7: the product our latest message to this customer was about, if it was sent within [within] ("is it
+     * available?" right after we answered about a pictured product).
+     */
+    fun lastOutboundProduct(businessId: UUID, customerId: UUID, within: java.time.Duration): UUID? =
+        jdbc.sql(
+            """
+            SELECT product_id FROM message_log WHERE business_id = :b AND customer_id = :c AND direction = 'OUT'
+              AND created_at > now() - make_interval(secs => :s) ORDER BY created_at DESC LIMIT 1
+            """.trimIndent(),
+        ).param("b", businessId).param("c", customerId).param("s", within.seconds.toDouble())
+            .query { rs, _ -> rs.getObject("product_id", UUID::class.java) }.list().firstOrNull()
+
     /** P3.5: the product one of our own messages was about, looked up by its wamid ("this one" replies). */
     fun productOfOutbound(businessId: UUID, waMessageId: String): UUID? =
         jdbc.sql("SELECT product_id FROM message_log WHERE business_id = :b AND direction = 'OUT' AND wa_message_id = :w AND product_id IS NOT NULL")

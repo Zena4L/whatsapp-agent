@@ -1,5 +1,7 @@
 package com.orderassistant.listening
 
+import com.orderassistant.catalog.Catalog
+
 import com.orderassistant.shop.ShopContext
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.ConfigurationProperties
@@ -125,7 +127,7 @@ class VoiceNotes(
 
         /** Vocabulary hint for the listener: the shop's own product words and delivery areas, at most [maxTerms] of them. */
         fun hint(shop: ShopContext, maxTerms: Int = 60): String? {
-            val products = shop.products.flatMap { p -> listOf(p.name) + p.aliases + p.colours }
+            val products = shop.products.flatMap { p -> listOf(p.name) + p.aliases + p.options.flatMap { o -> o.values.filter(Catalog::isWordy) } }
                 .map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase)
             val places = shop.zones.flatMap { listOf(it.name) + it.aliases }
                 .map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase)

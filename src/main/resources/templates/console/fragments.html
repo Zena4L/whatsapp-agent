@@ -32,7 +32,12 @@
 
 <!-- htmx response for one test-chat turn. -->
 <th:block th:fragment="turn">
-  <div class="bubble customer" th:if="${voice == null}" th:text="${said}"></div>
+  <div class="bubble customer" th:if="${voice == null and photo == null}" th:text="${said}"></div>
+  <div class="bubble customer voice-bubble" th:if="${photo != null}">
+    <span class="voice">Photo</span>
+    <span class="transcript" th:if="${said != null}" th:text="|“${said}”|">caption</span>
+    <span class="heard-meta" th:if="${seenText != null}" th:text="${seenText}">Matched: Maxi dress</span>
+  </div>
   <div class="bubble customer voice-bubble" th:if="${voice != null}" data-voice-new>
     <span class="voice">Voice note</span>
     <span class="transcript" th:if="${heard != null}" th:text="|“${heard}”|">what was heard</span>
@@ -57,6 +62,8 @@
     <li><a class="nav" th:href="@{/console/orders}" th:classappend="${active == 'orders'} ? 'active'" th:attr="aria-current=${active == 'orders'} ? 'page' : null">Orders</a></li>
     <li><a class="nav" th:href="@{/console/customers}" th:classappend="${active == 'customers'} ? 'active'" th:attr="aria-current=${active == 'customers'} ? 'page' : null">Customers</a></li>
     <li><a class="nav" th:href="@{/console/insights}" th:classappend="${active == 'insights'} ? 'active'" th:attr="aria-current=${active == 'insights'} ? 'page' : null">Insights</a></li>
+    <li><a class="nav" th:href="@{/console/settings}" th:classappend="${active == 'settings'} ? 'active'" th:attr="aria-current=${active == 'settings'} ? 'page' : null">Settings</a></li>
+    <li><a class="nav" th:href="@{/console/messages}" th:classappend="${active == 'messages'} ? 'active'" th:attr="aria-current=${active == 'messages'} ? 'page' : null">Messages</a></li>
     <li class="mobile-only"><a class="nav" th:href="@{/console/profile}">Setup</a></li>
   </ul>
 </nav>

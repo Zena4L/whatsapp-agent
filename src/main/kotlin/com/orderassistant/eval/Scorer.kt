@@ -39,8 +39,8 @@ object Scorer {
             for ((exp, act) in pairs) {
                 if (act == null) { itemsOk = false; continue }
                 product++
-                val v = norm(exp.variant) == norm(act.variant)
-                val s = normSize(exp.size) == normSize(act.size)
+                val v = variantMatches(exp, act)
+                val s = normSize(exp.size) == normSize(actualSize(exp, act))
                 val q = exp.qty == act.qty
                 if (v) variant++
                 if (s) size++
@@ -70,7 +70,7 @@ object Scorer {
         return expected.map { exp ->
             val best = unused.filter { it.productId == exp.productId }
                 .maxByOrNull { act ->
-                    listOf(norm(exp.variant) == norm(act.variant), normSize(exp.size) == normSize(act.size), exp.qty == act.qty)
+                    listOf(variantMatches(exp, act), normSize(exp.size) == normSize(actualSize(exp, act)), exp.qty == act.qty)
                         .count { it }
                 }
             if (best != null) unused.remove(best)
@@ -85,6 +85,19 @@ object Scorer {
             put("item.product", n); put("item.variant", n); put("item.size", n); put("item.qty", n)
         }
         if (expected.delivery.location != null) put("delivery.location", 1)
+    }
+
+    /**
+     * Phase C.1: the model lists choices in `options` and the size in `size`, and the app matches any of them to any
+     * option. So a size the model put among the options still counts as the size, and the remaining options must be
+     * exactly the expected variant (or none).
+     */
+    internal fun actualSize(exp: ExpectedItem, act: RequestedItem): String? =
+        act.size ?: exp.size?.let { e -> act.options.firstOrNull { normSize(it) == normSize(e) } }
+
+    internal fun variantMatches(exp: ExpectedItem, act: RequestedItem): Boolean {
+        val others = act.options.filterNot { act.size == null && exp.size != null && normSize(it) == normSize(exp.size) }
+        return if (exp.variant == null) others.isEmpty() else others.size == 1 && norm(others[0]) == norm(exp.variant)
     }
 
     internal fun norm(s: String?): String? = s?.lowercase()?.replace(Regex("[^a-z0-9]+"), " ")?.trim()?.ifEmpty { null }

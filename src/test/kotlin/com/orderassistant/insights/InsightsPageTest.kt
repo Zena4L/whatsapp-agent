@@ -28,7 +28,7 @@ class InsightsPageTest {
             DemandRow("snk|black|42", 3, now.minus(Duration.ofHours(2))),
             DemandRow("old|red|", 1, now.minus(Duration.ofDays(1))),
         )))
-        assertEquals("Air sneakers black, size 42", v.stock[0].label)
+        assertEquals("Air sneakers (black, 42)", v.stock[0].label)
         assertEquals("GHS 1350", v.stock[0].missed)
         assertNull(v.stock[1].missed, "no price, no estimate")
         assertEquals("GHS 1350", v.stockMissed)

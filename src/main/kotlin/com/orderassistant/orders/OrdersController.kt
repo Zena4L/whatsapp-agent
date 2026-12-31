@@ -46,6 +46,7 @@ class OrdersController(
     private val replies: SellerReplies,
     private val insights: InsightsRepository,
     private val businesses: BusinessRepository,
+    private val shops: com.orderassistant.shop.ShopRepository,
 ) {
 
     @GetMapping
@@ -86,7 +87,12 @@ class OrdersController(
         model.addAttribute("o", d)
         model.addAttribute("ref", OrdersView.ref(d.id))
         model.addAttribute("statusLabel", Overview.statusLabel(d.status))
-        model.addAttribute("view", service.view(shop, orderId))
+        val view = service.view(shop, orderId)
+        model.addAttribute("view", view)
+        // Phase C.3: a service booking's time, in Ghana time.
+        // Phase C.4: the seller's own rule, shown where they mark the order out for delivery.
+        model.addAttribute("payFirst", !shops.rules(shop).payment.deliverBeforePaid && d.paidMinor < d.totalMinor && d.status != "CANCELLED")
+        model.addAttribute("booking", view?.scheduledAt?.let { com.orderassistant.shop.Slots.range(it, view.scheduledEnd!!) })
         model.addAttribute("money", money)
         model.addAttribute("currency", currency(shop))
         model.addAttribute("placed", PLACED.format(d.createdAt.atZone(zone)))
@@ -193,7 +199,7 @@ class OrdersController(
 
     private fun composer(shop: UUID): ReplyComposer {
         val business = checkNotNull(businesses.findById(shop)) { "Seller's business is gone" }
-        return ReplyComposer(ShopContext(business, null, null, emptyList(), emptyList()))
+        return ReplyComposer(ShopContext(business, null, null, emptyList(), emptyList()).withWording(shops.wording(shop)))
     }
 
     private fun currency(shop: UUID) = businesses.findById(shop)?.currency ?: "GHS"

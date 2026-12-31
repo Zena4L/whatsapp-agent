@@ -9,7 +9,7 @@ import java.util.concurrent.Executors
 class FakeGraphApi : AutoCloseable {
     data class Request(val method: String, val path: String, val headers: Map<String, List<String>>, val body: String)
     /** [delayMs] holds the response back, to simulate a slow Graph API (request timeouts). */
-    data class Response(val status: Int, val body: String, val contentType: String = "application/json", val delayMs: Long = 0)
+    data class Response(val status: Int, val body: String, val contentType: String = "application/json", val delayMs: Long = 0, val bytes: ByteArray? = null)
 
     val requests = CopyOnWriteArrayList<Request>()
 
@@ -24,7 +24,7 @@ class FakeGraphApi : AutoCloseable {
             val match = queued.firstOrNull { req.path.endsWith(it.first) }
             val resp = if (match != null) { queued.remove(match); match.second } else default(req)
             if (resp.delayMs > 0) runCatching { Thread.sleep(resp.delayMs) }
-            val bytes = resp.body.toByteArray()
+            val bytes = resp.bytes ?: resp.body.toByteArray()
             ex.responseHeaders.add("Content-Type", resp.contentType)
             ex.sendResponseHeaders(resp.status, bytes.size.toLong())
             ex.responseBody.use { it.write(bytes) }

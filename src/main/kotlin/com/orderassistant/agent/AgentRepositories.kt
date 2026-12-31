@@ -17,6 +17,8 @@ import org.springframework.security.access.prepost.PreAuthorize
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.module.kotlin.readValue
 import java.time.Duration
+import com.orderassistant.shop.Booking
+import com.orderassistant.shop.ItemDetail
 import java.util.UUID
 
 @Repository
@@ -28,7 +30,7 @@ class ConversationStateRepository(private val jdbc: JdbcClient, private val mapp
     fun load(businessId: UUID, customerId: UUID, maxAge: Duration): ConversationState =
         jdbc.sql(
             """
-            SELECT draft::text AS draft, asked, pin::text AS pin FROM conversation_state
+            SELECT draft::text AS draft, asked, pin::text AS pin, details::text AS details, booking::text AS booking, pickup FROM conversation_state
             WHERE business_id = :b AND customer_id = :c AND updated_at > now() - make_interval(secs => :age)
             """.trimIndent(),
         ).param("b", businessId).param("c", customerId).param("age", maxAge.toSeconds().toDouble())
@@ -37,29 +39,40 @@ class ConversationStateRepository(private val jdbc: JdbcClient, private val mapp
                     draft = rs.getString("draft")?.let { mapper.readValue<CustomerIntent>(it) },
                     asked = rs.getString("asked")?.let { parseAsked(it) },
                     pin = rs.getString("pin")?.let { mapper.readValue<Pin>(it) },
+                    details = rs.getString("details")?.let { mapper.readValue<List<ItemDetail>>(it) }.orEmpty(),
+                    booking = rs.getString("booking")?.let { mapper.readValue<Booking>(it) } ?: Booking(),
+                    pickup = rs.getObject("pickup") as Boolean?,
                 )
             }.optional().orElse(ConversationState())
 
     fun save(businessId: UUID, customerId: UUID, state: ConversationState) {
         jdbc.sql(
             """
-            INSERT INTO conversation_state (business_id, customer_id, draft, asked, pin, updated_at)
-            VALUES (:b, :c, CAST(:d AS jsonb), :a, CAST(:p AS jsonb), now())
+            INSERT INTO conversation_state (business_id, customer_id, draft, asked, pin, details, booking, pickup, updated_at)
+            VALUES (:b, :c, CAST(:d AS jsonb), :a, CAST(:p AS jsonb), CAST(:x AS jsonb), CAST(:k AS jsonb), CAST(:u AS boolean), now())
             ON CONFLICT (business_id, customer_id) DO UPDATE
-                SET draft = EXCLUDED.draft, asked = EXCLUDED.asked, pin = EXCLUDED.pin, updated_at = now()
+                SET draft = EXCLUDED.draft, asked = EXCLUDED.asked, pin = EXCLUDED.pin, details = EXCLUDED.details,
+                    booking = EXCLUDED.booking, pickup = EXCLUDED.pickup, updated_at = now()
             """.trimIndent(),
         ).param("b", businessId).param("c", customerId)
             .param("d", state.draft?.let { mapper.writeValueAsString(it) })
-            .param("a", state.asked?.let { "${it.field}:${it.itemIndex}:${it.times}" })
-            .param("p", state.pin?.let { mapper.writeValueAsString(it) }).update()
+            .param("a", state.asked?.let { "${it.field}:${it.itemIndex}:${it.times}" + (it.option?.let { o -> ":$o" } ?: "") })
+            .param("p", state.pin?.let { mapper.writeValueAsString(it) })
+            .param("x", state.details.takeIf { it.isNotEmpty() }?.let { mapper.writeValueAsString(it) })
+            .param("k", state.booking.takeIf { it != Booking() }?.let { mapper.writeValueAsString(it) })
+            .param("u", state.pickup?.toString()).update()
     }
 
     fun clear(businessId: UUID, customerId: UUID) = save(businessId, customerId, ConversationState())
 
-    /** "FIELD:item" (before P D.4) or "FIELD:item:times". */
-    private fun parseAsked(s: String): Asked? {
-        val parts = s.split(":").takeIf { it.size in 2..3 } ?: return null
-        return Asked(Field.valueOf(parts[0]), parts[1].toInt(), parts.getOrNull(2)?.toIntOrNull() ?: 1)
+    companion object {
+        /** "FIELD:item" (before P D.4), "FIELD:item:times", or "OPTION:item:times:option" (Phase C.1). */
+        internal fun parseAsked(s: String): Asked? {
+            val parts = s.split(":", limit = 4).takeIf { it.size >= 2 } ?: return null
+            val (field, legacyOption) = Field.parse(parts[0]) ?: return null
+            val index = parts[1].toIntOrNull() ?: return null
+            return Asked(field, index, parts.getOrNull(2)?.toIntOrNull() ?: 1, parts.getOrNull(3) ?: legacyOption)
+        }
     }
 }
 

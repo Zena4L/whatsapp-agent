@@ -55,6 +55,8 @@ def lit(v):
         return str(v)
     if isinstance(v, datetime):
         return "'" + v.isoformat() + "'"
+    if isinstance(v, list):
+        return "ARRAY[" + ", ".join(lit(x) for x in v) + "]::text[]" if v else "'{}'::text[]"
     return "'" + str(v).replace("'", "''") + "'"
 
 
@@ -99,17 +101,19 @@ def main():
     rnd = random.Random(a.seed)
     sql = ["BEGIN;"]
 
-    rows = psql(a.db, f"""SELECT v.id, p.code, p.name, p.price_minor, coalesce(v.colour, ''), coalesce(v.size, '')
+    rows = psql(a.db, f"""SELECT v.id, p.code, p.name, p.price_minor, coalesce(v.option_values[1], ''), coalesce(v.option_values[2], '')
                          FROM variant v JOIN product p ON p.id = v.product_id WHERE p.business_id = {lit(shop)} AND p.active;""")
     variants = [r.split("|") for r in rows.splitlines() if r]
     if not variants:
         for code, name, price, colours, sizes in DEMO_PRODUCTS:
             pid = str(uuid.uuid4())
-            sql.append(insert("product", {"id": pid, "business_id": shop, "code": code, "name": name, "price_minor": price}))
+            names = (["Colour"] if colours != [None] else []) + (["Size"] if sizes != [None] else [])
+            sql.append(insert("product", {"id": pid, "business_id": shop, "code": code, "name": name, "price_minor": price, "option_names": names}))
             for c in colours:
                 for s in sizes:
                     vid = str(uuid.uuid4())
-                    sql.append(insert("variant", {"id": vid, "business_id": shop, "product_id": pid, "colour": c, "size": s, "stock": 20}))
+                    values = [x for x in (c, s) if x is not None]
+                    sql.append(insert("variant", {"id": vid, "business_id": shop, "product_id": pid, "option_values": values, "stock": 20}))
                     variants.append([vid, code, name, str(price), c or "", s or ""])
 
     now = datetime.now(timezone.utc)
@@ -165,7 +169,7 @@ def main():
             def reply(at, text):
                 msg("OUT", at + timedelta(seconds=rnd.choice([3, 4, 6, 8, 9, 12, 15, 25, 40])), text, by="AGENT")
 
-            item = {"code": code, "mention": pname.lower(), "colour": colour, "size": size, "qty": 1}
+            item = {"code": code, "mention": pname.lower(), "options": [colour] if colour else [], "size": size, "qty": 1}
             if kind == "hello":
                 m = msg("IN", t, "Hello", modality); turn(m, t, "OTHER", "GREET"); reply(t, "Hi! How can we help?")
             elif kind == "question":
@@ -175,7 +179,7 @@ def main():
                 m = msg("IN", t, "Where is my order?", modality); turn(m, t, "ORDER_STATUS", "ORDER_STATUS"); reply(t, "Your order is on its way.")
             elif kind == "stock":
                 m = msg("IN", t, f"Do you have {pname.lower()} {colour or ''} {size or ''}".strip(), modality)
-                turn(m, t, "PLACE_ORDER", "CLARIFY", [item], ("STOCK", f"{code}|{colour}|{size}")); reply(t, "Sorry, that one is sold out.")
+                turn(m, t, "PLACE_ORDER", "CLARIFY", [item], ("STOCK", "|".join(x for x in (code, colour, size) if x))); reply(t, "Sorry, that one is sold out.")
             elif kind == "unknown":
                 ask = rnd.choice(UNKNOWN)
                 m = msg("IN", t, f"Do you sell {ask}?", modality)

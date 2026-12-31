@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" th:replace="~{console/auth :: page(~{::title}, ~{::section})}">
-<head><title>Create your shop · Order Assistant</title></head>
+<head><title>Create your shop · ChatCounter</title></head>
 <body>
 <section>
   <div>
@@ -13,6 +13,12 @@
       <label for="shopName">Shop name</label>
       <input id="shopName" type="text" th:field="*{shopName}" placeholder="e.g. Ama's Closet" required autofocus>
     </div>
+    <fieldset class="options shop-types">
+      <legend>What do you sell?</legend>
+      <label class="option" th:each="p : ${presets}"><input type="radio" name="shopType" th:value="${p.type.name()}" th:checked="${form.shopType == p.type.name()}" required>
+        <span><strong th:text="${p.label}">Fashion</strong><span class="hint" th:text="${p.hint}">Clothes</span></span></label>
+      <span class="hint">This fills in suggested settings and a greeting. You can change all of it later.</span>
+    </fieldset>
     <div class="field">
       <label for="displayName">Your name</label>
       <input id="displayName" type="text" th:field="*{displayName}" autocomplete="name" required>

@@ -61,7 +61,7 @@ class OrdersRepository(private val jdbc: JdbcClient) {
             SELECT o.id, o.customer_id, coalesce(c.display_name, c.phone, c.wa_user_id) AS who, o.total_minor, o.status, o.created_at,
                    o.updated_at, o.delivery_region, o.delivery_by_bus, c.is_test,
                    (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p WHERE p.order_id = o.id AND p.status IN (:received)) AS paid,
-                   (SELECT string_agg(i.qty || ' × ' || p.name || coalesce(' ' || v.colour, '') || coalesce(' ' || v.size, ''), ', ' ORDER BY p.name)
+                   (SELECT string_agg(i.qty || ' × ' || p.name || coalesce(' ' || nullif(array_to_string(v.option_values, ' '), ''), ''), ', ' ORDER BY p.name)
                     FROM order_item i JOIN variant v ON v.id = i.variant_id JOIN product p ON p.id = v.product_id WHERE i.order_id = o.id) AS items
             FROM customer_order o JOIN customer c ON c.id = o.customer_id
             WHERE o.business_id = :b AND o.status IN (:statuses) AND NOT c.is_test

@@ -22,6 +22,10 @@ class AuthController(private val signups: SignupService, private val contexts: S
     @GetMapping("/console/login")
     fun login() = "console/login"
 
+    /** Phase C.6: the kinds of shop to start from, on the sign-up form. */
+    @org.springframework.web.bind.annotation.ModelAttribute("presets")
+    fun presets() = com.orderassistant.shop.Presets.all
+
     @GetMapping("/console/signup")
     fun signupForm(model: Model): String {
         model.addAttribute("form", SignupForm())

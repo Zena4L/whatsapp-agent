@@ -38,6 +38,8 @@ Ways to collect:
 
 Results go to `eval/results/<timestamp>.csv` (one row per sample × config) and `.md` (summary: order-level and field-level accuracy for voice and text separately, p50/p95 latency per stage, confidence calibration, failures). `eval/results/` is git-ignored because real transcripts are personal data.
 
+Per shop type (Phase C.6): `eval/presets/<type>/` holds a few made-up text orders for each sample shop in `eval/catalogs/<type>.json` (food, hair and beauty, services, electronics, pre-order). `./eval/run-presets` runs each set against its catalog (extra arguments such as `--eval.run=a,c` are passed on).
+
 Two sample sets:
 - `eval/synthetic/`: committed, made-up orders against `eval/catalog.json`; voice audio generated with macOS text-to-speech. Good for checking the pipeline, **not** for judging accuracy on real Ghanaian voices.
 - `eval/data/`: real samples, git-ignored. Same format.

@@ -5,7 +5,8 @@ import com.orderassistant.catalog.Product
 
 /**
  * Deterministic clean-up after extraction: maps what the customer said onto catalog spellings.
- * The LLM reports sizes as said ("large", "forty two"); code decides the catalog size ("L", "42").
+ * The LLM reports choices and sizes as said ("large", "forty two"); code decides the catalog value ("L", "42"),
+ * whichever of the product's options it belongs to (Phase C.1).
  * Values that match nothing are kept as said, so the confidence score and clarifying questions can see them.
  */
 class CatalogResolver {
@@ -19,31 +20,40 @@ class CatalogResolver {
     private fun resolveItem(item: RequestedItem, catalog: Catalog): RequestedItem {
         val productId = clean(item.productId)
         val product = catalog.product(productId)
-        val variant = clean(item.variant)
+        val options = item.options.mapNotNull(::clean)
         val size = clean(item.size)
+        if (product == null) return item.copy(productId = productId, options = options, size = size)
+        val resolved = options.map { resolveValue(it, product) }
+        // "the blue one", "black sneakers": an option value named in the customer's words for the item.
+        val chosen = resolved + listOfNotNull(size?.let { resolveValue(it, product) })
+        val fromWords = valuesInWords(item.mention, product, chosen)
         return item.copy(
             productId = productId,
-            variant = when {
-                product != null && variant != null -> resolveVariant(variant, product)
-                product != null -> colourInWords(item.mention, product)   // "the blue one", "black sneakers"
-                else -> variant
-            },
-            size = if (product != null && size != null) resolveSize(size, product) else size,
+            options = (resolved + fromWords).distinctBy(String::lowercase),
+            size = size?.let { resolveValue(it, product) },
         )
     }
 
-    internal fun resolveVariant(said: String, product: Product): String =
-        product.variants.firstOrNull { it.equals(said.trim(), ignoreCase = true) } ?: said
-
-    /** The one catalog colour named as a whole word in the customer's words for the item, if exactly one is. */
-    internal fun colourInWords(words: String?, product: Product): String? {
-        val text = words?.lowercase() ?: return null
-        return product.variants.filter { Regex("\\b${Regex.escape(it.lowercase())}\\b").containsMatchIn(text) }.singleOrNull()
+    /**
+     * The catalog spelling of [said] in any of the product's options (exact, then by the size normaliser, so
+     * "forty two" -> "42", "large" -> "L", "body-wave" -> "Body wave"); kept as said when nothing matches.
+     */
+    internal fun resolveValue(said: String, product: Product): String {
+        val values = product.allOptions.flatMap { it.values }
+        values.firstOrNull { it.equals(said.trim(), ignoreCase = true) }?.let { return it }
+        val key = sizeKey(said)
+        return values.firstOrNull { sizeKey(it) == key } ?: said
     }
 
-    internal fun resolveSize(said: String, product: Product): String {
-        val key = sizeKey(said)
-        return product.sizes.firstOrNull { sizeKey(it) == key } ?: said
+    /**
+     * For each option nothing in [chosen] answers yet, the one value named as a whole word in the customer's words
+     * for the item, if exactly one is.
+     */
+    internal fun valuesInWords(words: String?, product: Product, chosen: List<String> = emptyList()): List<String> {
+        val text = words?.lowercase() ?: return emptyList()
+        return product.allOptions.filter { o -> chosen.none { c -> o.values.any { it.equals(c, ignoreCase = true) } } }.mapNotNull { o ->
+            o.values.filter { Catalog.isWordy(it) && Regex("\\b${Regex.escape(it.lowercase())}\\b").containsMatchIn(text) }.singleOrNull()
+        }
     }
 
     private fun resolveArea(said: String, catalog: Catalog): String =

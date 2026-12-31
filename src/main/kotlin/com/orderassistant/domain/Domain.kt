@@ -41,8 +41,8 @@ data class Variant(
     val id: UUID,
     val businessId: UUID,
     val productId: UUID,
-    val colour: String?,
-    val size: String?,
+    /** One value per option of the product, in the product's option order (Phase C.1); empty for a product without options. */
+    val values: List<String>,
     val stock: Int,
     val reserved: Int,
 ) {

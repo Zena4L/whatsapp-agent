@@ -51,6 +51,8 @@ class AgentRunner(
     private val customers: com.orderassistant.messaging.CustomerRepository,
     /** P4.1: listens to voice notes; null in tests that don't need it. */
     private val voice: VoiceNotes? = null,
+    /** Phase C.7: matches customers' photos to products; null in tests that don't need it. */
+    private val photos: com.orderassistant.photos.CustomerPhotos? = null,
 ) : InboundMessageHandler {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -63,7 +65,10 @@ class AgentRunner(
      * Runs one turn and sends its replies through [sender]: WhatsApp for real customers, a capture for the
      * console test chat (Phase S, S.5). Returns the replies that were sent.
      */
-    fun runTurn(message: NormalizedMessage, context: InboundContext, sender: MessageSender, heard: Heard? = null): List<AssistantMessage> {
+    fun runTurn(
+        message: NormalizedMessage, context: InboundContext, sender: MessageSender, heard: Heard? = null,
+        seen: com.orderassistant.photos.PhotoMatch? = null,
+    ): List<AssistantMessage> {
         val shop = shops.load(context.business)
         // Listened to first, so a seller who took the chat over can read what the customer said.
         val (heardMessage, voiceResult) = listen(message, context, shop, heard)
@@ -72,12 +77,22 @@ class AgentRunner(
             log.info("Bot paused for customer {}: message {} left for the seller", context.customer.id, message.waMessageId)
             return emptyList()
         }
+        // Looked at only when the bot answers: a paused chat's photo is for the seller.
+        val photo = look(heardMessage, context, shop, seen)
         val state = states.load(context.business.id, context.customer.id, props.draftMaxAge)
         val turn = Turn(
             context.business, context.customer, heardMessage, context.messageLogId, shop, state,
-            referredProductCode = referredProduct(message, shop),
+            referredProductCode = photo?.code ?: referredProduct(message, shop) ?: com.orderassistant.shop.TapToOrder.codeIn(heardMessage.text, shop.products),
+            focusProductCode = messages.lastOutboundProduct(context.business.id, context.customer.id, FOCUS_WINDOW)?.let(shop::product)?.code,
         )
         val outbox = WhatsAppOutbox(sender, messages, turn)
+        if (heardMessage.modality == Modality.IMAGE) photoReply(turn, photo)?.let { reply ->
+            // Phase C.7: a photo with nothing more to read is answered in code, without the agent.
+            outbox.add(reply)
+            val sent = outbox.replies
+            outbox.flush()
+            return sent
+        }
         val trigger = trigger(turn, sender, voiceResult) ?: return emptyList()
 
         val conversationId = MessageLogConversationFactory.conversationId(context.business.id, context.customer.id)
@@ -162,6 +177,44 @@ class AgentRunner(
     private fun NormalizedMessage.isVoice() = isVoice(modality.name)
 
     /**
+     * Phase C.7: a customer's photo is downloaded and matched to a product (the console test chat matches it itself
+     * and passes [seen] in). A retried turn reuses the first match. A failed download or model is thrown, so the event
+     * is retried like a failed turn. Null when it isn't a photo or photos aren't looked at.
+     */
+    private fun look(message: NormalizedMessage, context: InboundContext, shop: ShopContext, seen: com.orderassistant.photos.PhotoMatch?): com.orderassistant.photos.PhotoMatch? {
+        if (seen != null || message.modality != Modality.IMAGE) return seen
+        val looker = photos?.takeIf { it.enabled } ?: return null
+        val mediaId = message.mediaId ?: return null
+        return looker.matchedBefore(context.messageLogId) ?: run {
+            val image = try {
+                client.downloadMedia(mediaId, message.businessPhoneNumberId, looker.maxBytes)
+            } catch (e: MediaTooLargeException) {
+                return com.orderassistant.photos.PhotoMatch.NONE
+            } catch (e: Exception) {
+                throw com.orderassistant.photos.VisionUnavailableException("Could not download photo ${message.waMessageId}: ${e.message}", e)
+            }
+            looker.match(shop, context.messageLogId, image.bytes, message.text)
+        }
+    }
+
+    /**
+     * Phase C.7: the reply to a photo, or null to read its caption like any message. A photo we're sure of, with no
+     * words, gets the product's facts; a photo we can't place gets the likely products to tap, unless its caption
+     * names a product (then the caption is read).
+     */
+    private fun photoReply(turn: Turn, photo: com.orderassistant.photos.PhotoMatch?): AssistantMessage? {
+        val composer = ReplyComposer(turn.shop)
+        val caption = turn.message.text?.trim().orEmpty()
+        val product = photo?.code?.let(turn.shop::product)
+        return when {
+            product != null && caption.isEmpty() -> composer.photoMatch(product)
+            product != null -> null
+            caption.isNotEmpty() && namesProduct(caption, turn.shop) -> null
+            else -> composer.whichProduct(photo?.candidates.orEmpty())
+        }
+    }
+
+    /**
      * P3.5 "this one": the product the customer is replying about. Either a WhatsApp catalog product
      * (referred_product) or one of our own messages that was about a single product.
      */
@@ -175,6 +228,15 @@ class AgentRunner(
     }
 
     internal companion object {
+        /** How long "it" can mean the product of our last message. */
+        val FOCUS_WINDOW: java.time.Duration = java.time.Duration.ofMinutes(30)
+
+        /** A product name or alias appears in [text] as words. */
+        fun namesProduct(text: String, shop: ShopContext): Boolean {
+            val t = " " + text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ") + " "
+            return shop.products.any { p -> (listOf(p.name) + p.aliases).any { n -> n.isNotBlank() && t.contains(" " + n.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim() + " ") } }
+        }
+
         private val affirmative = Regex(
             "(yes|yes please|yes confirm|yes please confirm|yeah|yep|yh|ok|okay|ok confirm|okay confirm|confirm|confirmed|sure|go ahead|correct|that's right|sharp|aane|ɛyɛ|eye)( please)?",
         )

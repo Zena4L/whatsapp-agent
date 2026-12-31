@@ -6,7 +6,7 @@
   <meta name="htmx-config" content='{"includeIndicatorStyles": false}'>
   <meta name="_csrf" th:content="${_csrf.token}">
   <meta name="_csrf_header" th:content="${_csrf.headerName}">
-  <title th:replace="${title}">Order Assistant</title>
+  <title th:replace="${title}">ChatCounter</title>
   <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
   <link rel="stylesheet" th:href="@{/console/assets/console.css}">
   <script th:src="@{/webjars/htmx.org/2.0.4/dist/htmx.min.js}" defer></script>
@@ -16,7 +16,7 @@
 <header class="topbar">
   <a class="brand" th:href="@{/console}">
     <span class="brand-mark" th:insert="~{console/icons :: chat}"></span>
-    <span class="brand-text">Order Assistant</span>
+    <span class="brand-text">ChatCounter</span>
   </a>
   <div class="who">
     <span class="live-pill" th:classappend="${status.live} ? 'on'" th:text="${status.live} ? 'Live' : 'Not live'">Not live</span>

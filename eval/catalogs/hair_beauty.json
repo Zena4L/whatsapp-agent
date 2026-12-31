@@ -1,0 +1,14 @@
+{
+  "_comment": "Synthetic sample shop for the Hair and beauty products preset (Phase C.6). Prices in GHS.",
+  "businessName": "Glow Hair GH (sample)",
+  "currency": "GHS",
+  "shopType": "HAIR_BEAUTY",
+  "deliveryAreas": ["Madina", "East Legon", "Kasoa", "Tema", "Osu"],
+  "products": [
+    { "id": "WIG-BRZ", "name": "Brazilian wig", "aliases": ["wig", "brazilian hair", "frontal"], "options": [{ "name": "Length", "values": ["12 inch", "14 inch", "16 inch", "18 inch"] }, { "name": "Texture", "values": ["Straight", "Body wave", "Deep wave"] }], "price": 900 },
+    { "id": "WIG-BOB", "name": "Bob wig", "aliases": ["bob"], "options": [{ "name": "Length", "values": ["10 inch", "12 inch"] }], "price": 450 },
+    { "id": "BRD-EXT", "name": "Braiding extensions", "aliases": ["attachment", "braids hair", "expression"], "options": [{ "name": "Colour", "values": ["1B", "Burgundy", "Blonde"] }], "price": 35 },
+    { "id": "SHEA-BTR", "name": "Shea butter", "aliases": ["shea", "nkuto"], "options": [{ "name": "Size", "values": ["250g", "500g"] }], "price": 40 },
+    { "id": "LIP-GLS", "name": "Lip gloss", "aliases": ["gloss"], "options": [{ "name": "Shade", "values": ["Clear", "Nude", "Pink"] }], "price": 30 }
+  ]
+}

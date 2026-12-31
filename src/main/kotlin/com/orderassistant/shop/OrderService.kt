@@ -1,5 +1,7 @@
 package com.orderassistant.shop
 
+import com.orderassistant.sql.strings
+
 import com.orderassistant.domain.OrderStatus
 import org.springframework.context.annotation.Profile
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -10,7 +12,19 @@ import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 import java.util.UUID
 
-data class OrderLineView(val productName: String, val colour: String?, val size: String?, val qty: Int, val unitPriceMinor: Long)
+/**
+ * One line of an order as customers and sellers read it; [choice] is "black, size 42" (null for a product without
+ * options). [listPriceMinor] is the product's own price now, so a lower [unitPriceMinor] shows as a quantity price.
+ */
+data class OrderLineView(
+    val productName: String,
+    val choice: String?,
+    val qty: Int,
+    val unitPriceMinor: Long,
+    val productId: java.util.UUID? = null,
+    val details: List<LineDetail> = emptyList(),
+    val listPriceMinor: Long = unitPriceMinor,
+)
 
 data class OrderView(
     val id: UUID,
@@ -23,14 +37,27 @@ data class OrderView(
     val deliveryByBus: Boolean,
     val createdAt: Instant,
     val lines: List<OrderLineView>,
+    /** Pre-order deposit to pay first (Phase C.2); 0 when nothing is a pre-order. */
+    val depositMinor: Long = 0,
+    /** A booked service's time (Phase C.3), and whether it's at the customer's home (null: no booking). */
+    val scheduledAt: Instant? = null,
+    val scheduledEnd: Instant? = null,
+    val serviceAtHome: Boolean? = null,
+    /** Collected from the shop instead of delivered (Phase C.4). */
+    val pickup: Boolean = false,
 )
 
 sealed interface ConfirmResult {
     data class Confirmed(val order: OrderView) : ConfirmResult
     data class AlreadyConfirmed(val order: OrderView) : ConfirmResult
-    /** Stock ran out between proposal and confirmation; nothing was reserved. */
-    data class OutOfStock(val order: OrderView, val unavailable: List<OrderLineView>) : ConfirmResult
+    /**
+     * Stock ran out between proposal and confirmation, or a made-to-order item reached its daily limit ([fullToday]);
+     * nothing was reserved.
+     */
+    data class OutOfStock(val order: OrderView, val unavailable: List<OrderLineView>, val fullToday: List<OrderLineView> = emptyList()) : ConfirmResult
     data class NotPending(val order: OrderView) : ConfirmResult
+    /** The booked time was taken by another confirmed booking since the proposal; nothing was confirmed. */
+    data class SlotTaken(val order: OrderView) : ConfirmResult
     data object NotFound : ConfirmResult
 }
 
@@ -72,7 +99,7 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
      */
     @Transactional
     @PreAuthorize("hasAuthority('ORDER_PROPOSE') and @tenant.owns(#businessId)")
-    fun propose(businessId: UUID, customerId: UUID, sourceMessageId: UUID, quote: Quote, deliveryTimeText: String?): OrderView {
+    fun propose(businessId: UUID, customerId: UUID, sourceMessageId: UUID, quote: Quote, deliveryTimeText: String?, slot: BookedSlot? = null, pickup: Boolean = false): OrderView {
         existingFor(sourceMessageId)?.let { return view(businessId, it)!! }
         val superseded = jdbc.sql(
             """
@@ -87,20 +114,28 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
             """
             INSERT INTO customer_order (id, business_id, customer_id, status, delivery_location, delivery_time_text,
                                         delivery_zone_id, delivery_fee_minor, total_minor, source_message_id,
-                                        delivery_region, delivery_lat, delivery_lng, delivery_by_bus)
+                                        delivery_region, delivery_lat, delivery_lng, delivery_by_bus, deposit_minor,
+                                        scheduled_at, scheduled_end, service_location, pickup)
             VALUES (:id, :b, :c, 'PENDING_CONFIRMATION', :loc, :time, :zone, :fee, :total, :src,
-                    :region, :lat, :lng, :bus)
+                    :region, :lat, :lng, :bus, :deposit, :start, :end, :where, :pickup)
             """.trimIndent(),
         ).param("id", orderId).param("b", businessId).param("c", customerId)
-            .param("loc", quote.delivery.address).param("time", deliveryTimeText).param("zone", quote.delivery.zoneId)
+            .param("loc", quote.delivery.address.ifBlank { null }).param("time", deliveryTimeText)
+            .param("start", slot?.start?.let(java.sql.Timestamp::from)).param("end", slot?.end?.let(java.sql.Timestamp::from))
+            .param("where", slot?.let { if (it.atHome) "HOME" else "SHOP" }).param("zone", quote.delivery.zoneId)
             .param("region", quote.delivery.region)
             .param("lat", quote.delivery.pin?.lat).param("lng", quote.delivery.pin?.lng).param("bus", quote.delivery.byBus)
-            .param("fee", quote.deliveryFeeMinor).param("total", quote.totalMinor).param("src", sourceMessageId).update()
+            .param("fee", quote.deliveryFeeMinor).param("total", quote.totalMinor).param("src", sourceMessageId)
+            .param("deposit", quote.depositMinor).param("pickup", pickup).update()
         for (line in quote.lines) {
             jdbc.sql(
-                "INSERT INTO order_item (id, business_id, order_id, variant_id, qty, unit_price_minor) VALUES (:id, :b, :o, :v, :q, :p)",
+                """
+                INSERT INTO order_item (id, business_id, order_id, variant_id, qty, unit_price_minor, details)
+                VALUES (:id, :b, :o, :v, :q, :p, CAST(:d AS jsonb))
+                """.trimIndent(),
             ).param("id", UUID.randomUUID()).param("b", businessId).param("o", orderId)
-                .param("v", line.variant.id).param("q", line.qty).param("p", line.unitPriceMinor).update()
+                .param("v", line.variant.id).param("q", line.qty).param("p", line.unitPriceMinor)
+                .param("d", mapper.writeValueAsString(line.details)).update()
         }
         event(businessId, orderId, null, OrderStatus.PENDING_CONFIRMATION, Actor.AGENT, null)
         return view(businessId, orderId)!!
@@ -124,12 +159,43 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
                 return ConfirmResult.AlreadyConfirmed(order)
             OrderStatus.CANCELLED -> return ConfirmResult.NotPending(order)
         }
-        val items = jdbc.sql("SELECT variant_id, qty FROM order_item WHERE order_id = :o AND business_id = :b ORDER BY id")
-            .param("o", orderId).param("b", businessId)
-            .query { rs, _ -> rs.getObject("variant_id", UUID::class.java) to rs.getInt("qty") }.list()
-        // Lock the variants in a fixed order so two confirmations can't deadlock.
+        if (order.scheduledAt != null && !slotStillFree(businessId, orderId, order.scheduledAt, order.scheduledEnd!!)) return ConfirmResult.SlotTaken(order)
+        data class Item(val variantId: UUID, val productId: UUID, val qty: Int, val tracksStock: Boolean, val dailyCap: Int?)
+        val items = jdbc.sql(
+            """
+            SELECT i.variant_id, v.product_id, i.qty, p.selling_mode, p.daily_cap
+            FROM order_item i JOIN variant v ON v.id = i.variant_id JOIN product p ON p.id = v.product_id
+            WHERE i.order_id = :o AND i.business_id = :b ORDER BY i.id
+            """.trimIndent(),
+        ).param("o", orderId).param("b", businessId)
+            .query { rs, _ ->
+                val mode = SellingMode.valueOf(rs.getString("selling_mode"))
+                Item(rs.getObject("variant_id", UUID::class.java), rs.getObject("product_id", UUID::class.java), rs.getInt("qty"), mode.tracksStock,
+                    (rs.getObject("daily_cap") as Int?)?.takeIf { mode == SellingMode.MADE_TO_ORDER })
+            }.list()
         val unavailable = mutableListOf<UUID>()
-        for ((variantId, qty) in items.sortedBy { it.first }) {
+        val fullToday = mutableListOf<UUID>()
+        // Made to order / pre-order: nothing to reserve, but the option and product must still be on sale, and a
+        // daily limit is checked under the product's row lock so two confirmations can't both take the last one.
+        for ((productId, lines) in items.filterNot { it.tracksStock }.groupBy { it.productId }.toSortedMap()) {
+            val onSale = lines.all { item ->
+                jdbc.sql("SELECT count(*) FROM variant v JOIN product p ON p.id = v.product_id WHERE v.id = :v AND v.active AND p.active")
+                    .param("v", item.variantId).query(Long::class.java).single() > 0
+            }
+            if (!onSale) { unavailable += lines.map { it.variantId }; continue }
+            val cap = lines.first().dailyCap ?: continue
+            jdbc.sql("SELECT id FROM product WHERE id = :p FOR UPDATE").param("p", productId).query(UUID::class.java).single()
+            val today = jdbc.sql(
+                """
+                SELECT coalesce(sum(i.qty), 0) FROM order_item i JOIN variant v ON v.id = i.variant_id JOIN customer_order o ON o.id = i.order_id
+                WHERE v.product_id = :p AND o.status IN (:confirmed)
+                  AND o.created_at >= date_trunc('day', now() AT TIME ZONE 'Africa/Accra') AT TIME ZONE 'Africa/Accra'
+                """.trimIndent(),
+            ).param("p", productId).param("confirmed", CONFIRMED_STATUSES).query(Long::class.java).single()
+            if (today + lines.sumOf { it.qty } > cap) fullToday += lines.map { it.variantId }
+        }
+        // Lock the variants in a fixed order so two confirmations can't deadlock.
+        for ((variantId, qty) in items.filter { it.tracksStock }.map { it.variantId to it.qty }.sortedBy { it.first }) {
             val reserved = jdbc.sql(
                 // Only an option and product still on sale: a price sent before the seller removed it can't be confirmed.
                 """
@@ -140,11 +206,10 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
             ).param("q", qty).param("v", variantId).param("b", businessId).update()
             if (reserved == 0) unavailable += variantId
         }
-        if (unavailable.isNotEmpty()) {
+        if (unavailable.isNotEmpty() || fullToday.isNotEmpty()) {
             // Undo the reservations made above by rolling back this transaction's writes.
             org.springframework.transaction.interceptor.TransactionAspectSupport.currentTransactionStatus().setRollbackOnly()
-            val names = unavailableLines(businessId, orderId, unavailable)
-            return ConfirmResult.OutOfStock(order, names)
+            return ConfirmResult.OutOfStock(order, unavailableLines(businessId, orderId, unavailable), unavailableLines(businessId, orderId, fullToday))
         }
         jdbc.sql("UPDATE customer_order SET status = 'CONFIRMED', updated_at = now() WHERE id = :o")
             .param("o", orderId).update()
@@ -241,6 +306,22 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
         return PaymentResult.Recorded
     }
 
+    /**
+     * Fewer than the shop's capacity confirmed bookings overlap this one. Bookings of one shop are checked one at a
+     * time (the business row is locked), so two customers can't both take the last place.
+     */
+    private fun slotStillFree(businessId: UUID, orderId: UUID, start: Instant, end: Instant): Boolean {
+        val capacity = jdbc.sql("SELECT service_capacity FROM business WHERE id = :b FOR UPDATE").param("b", businessId).query(Int::class.java).single()
+        val overlapping = jdbc.sql(
+            """
+            SELECT count(*) FROM customer_order
+            WHERE business_id = :b AND id <> :o AND status IN (:confirmed) AND scheduled_at < :end AND scheduled_end > :start
+            """.trimIndent(),
+        ).param("b", businessId).param("o", orderId).param("confirmed", CONFIRMED_STATUSES)
+            .param("start", java.sql.Timestamp.from(start)).param("end", java.sql.Timestamp.from(end)).query(Long::class.java).single()
+        return overlapping < capacity
+    }
+
     private fun lockStatus(businessId: UUID, orderId: UUID): OrderStatus? =
         jdbc.sql("SELECT status FROM customer_order WHERE id = :o AND business_id = :b FOR UPDATE")
             .param("o", orderId).param("b", businessId).query(String::class.java).optional().orElse(null)
@@ -295,18 +376,18 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
     fun view(businessId: UUID, orderId: UUID): OrderView? {
         val lines = jdbc.sql(
             """
-            SELECT p.name, v.colour, v.size, i.qty, i.unit_price_minor
+            SELECT $LINE_COLUMNS
             FROM order_item i JOIN variant v ON v.id = i.variant_id JOIN product p ON p.id = v.product_id
-            WHERE i.order_id = :o AND i.business_id = :b ORDER BY p.name, v.colour, v.size
+            WHERE i.order_id = :o AND i.business_id = :b ORDER BY p.name, v.option_values
             """.trimIndent(),
         ).param("o", orderId).param("b", businessId)
             .query { rs, _ ->
-                OrderLineView(rs.getString("name"), rs.getString("colour"), rs.getString("size"), rs.getInt("qty"), rs.getLong("unit_price_minor"))
+                lineView(rs)
             }.list()
         return jdbc.sql(
             """
             SELECT id, status, delivery_location, delivery_time_text, delivery_fee_minor, total_minor, created_at,
-                   delivery_by_bus
+                   delivery_by_bus, deposit_minor, scheduled_at, scheduled_end, service_location, pickup
             FROM customer_order WHERE id = :o AND business_id = :b
             """.trimIndent(),
         ).param("o", orderId).param("b", businessId)
@@ -315,7 +396,9 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
                     rs.getObject("id", UUID::class.java), OrderStatus.valueOf(rs.getString("status")),
                     rs.getString("delivery_location"), rs.getString("delivery_time_text"),
                     rs.getLong("delivery_fee_minor"), rs.getLong("total_minor"), rs.getBoolean("delivery_by_bus"),
-                    rs.getTimestamp("created_at").toInstant(), lines,
+                    rs.getTimestamp("created_at").toInstant(), lines, rs.getLong("deposit_minor"),
+                    rs.getTimestamp("scheduled_at")?.toInstant(), rs.getTimestamp("scheduled_end")?.toInstant(),
+                    rs.getString("service_location")?.let { it == "HOME" }, rs.getBoolean("pickup"),
                 )
             }.optional().orElse(null)
     }
@@ -325,14 +408,24 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
             .param("s", sourceMessageId).query(UUID::class.java).optional().orElse(null)
 
     private fun unavailableLines(businessId: UUID, orderId: UUID, variantIds: List<UUID>): List<OrderLineView> =
-        jdbc.sql(
+        if (variantIds.isEmpty()) emptyList() else jdbc.sql(
             """
-            SELECT p.name, v.colour, v.size, i.qty, i.unit_price_minor
+            SELECT $LINE_COLUMNS
             FROM order_item i JOIN variant v ON v.id = i.variant_id JOIN product p ON p.id = v.product_id
             WHERE i.order_id = :o AND i.business_id = :b AND i.variant_id IN (:vs)
             """.trimIndent(),
         ).param("o", orderId).param("b", businessId).param("vs", variantIds)
             .query { rs, _ ->
-                OrderLineView(rs.getString("name"), rs.getString("colour"), rs.getString("size"), rs.getInt("qty"), rs.getLong("unit_price_minor"))
+                lineView(rs)
             }.list()
+
+    private fun lineView(rs: java.sql.ResultSet) = OrderLineView(
+        rs.getString("name"), describeOptions(rs.strings("option_names"), rs.strings("option_values")).ifEmpty { null },
+        rs.getInt("qty"), rs.getLong("unit_price_minor"), rs.getObject("product_id", UUID::class.java),
+        mapper.readValue(rs.getString("details"), Array<LineDetail>::class.java).toList(), rs.getLong("price_minor"),
+    )
+
+    private companion object {
+        const val LINE_COLUMNS = "p.name, p.option_names, v.option_values, i.qty, i.unit_price_minor, p.id AS product_id, i.details::text AS details, p.price_minor"
+    }
 }

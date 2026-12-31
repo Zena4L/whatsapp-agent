@@ -117,6 +117,6 @@ object ReportWriter {
         (e.delivery.location?.let { " @ $it" } ?: "")
 
     private fun brief(i: com.orderassistant.intent.CustomerIntent) = "${i.intent} " +
-        i.items.joinToString("; ") { "${it.qty}x ${it.productId} ${it.variant ?: "?"} ${it.size ?: "?"}" } +
+        i.items.joinToString("; ") { "${it.qty}x ${it.productId} ${it.options.joinToString("/").ifEmpty { "?" }} ${it.size ?: "?"}" } +
         (i.deliveryLocation?.let { " @ $it" } ?: "")
 }

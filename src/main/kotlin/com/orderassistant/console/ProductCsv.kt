@@ -6,8 +6,8 @@ import java.math.BigDecimal
 data class CsvProduct(
     val name: String,
     val priceMinor: Long,
-    val colours: List<String>,
-    val sizes: List<String>,
+    /** Options as named in the sheet, not yet checked (see [ProductOptions.clean]). */
+    val options: List<Pair<String, List<String>>>,
     /** Null when the sheet gives no stock: existing options keep theirs, new ones start at 0. */
     val stock: Int?,
     val aliases: List<String>,
@@ -17,7 +17,8 @@ data class CsvResult(val products: List<CsvProduct>, val errors: List<String>)
 
 /**
  * Product import (Phase S, S.3). Header row required; columns in any order:
- * name, price (in the shop's currency, e.g. 250 or 90.50), and optional colours, sizes, stock, aliases.
+ * name, price (in the shop's currency, e.g. 250 or 90.50), and optional colours, sizes, stock, aliases, and any
+ * other option as a column named "option: <name>" (e.g. "option: Length" with "12 inch;14 inch").
  * Lists inside a cell are separated by ";" or "|" (commas would split the cell).
  */
 object ProductCsv {
@@ -35,6 +36,8 @@ object ProductCsv {
         val coloursCol = col("colours", "colors", "colour", "color", "variants")
         val sizesCol = col("sizes", "size")
         val stockCol = col("stock", "quantity", "qty")
+        val optionCols = header.withIndex().filter { it.value.startsWith("option:") }
+            .map { (i, h) -> i to rows.first()[i].trim().substringAfter(':').trim() }
         val aliasesCol = col("aliases", "also called", "other names")
 
         val products = mutableListOf<CsvProduct>()
@@ -50,7 +53,9 @@ object ProductCsv {
             val stockText = cell(stockCol)
             val stock = if (stockText.isEmpty()) null else stockText.toIntOrNull()?.takeIf { it >= 0 }
             if (stockText.isNotEmpty() && stock == null) { errors += "Row $line ($name): stock \"$stockText\" is not a whole number."; continue }
-            products += CsvProduct(name, price, list(cell(coloursCol)), list(cell(sizesCol)), stock, list(cell(aliasesCol)))
+            val options = (listOf("Colour" to list(cell(coloursCol)), "Size" to list(cell(sizesCol))) +
+                optionCols.map { (c, n) -> n to list(cell(c)) }).filter { it.second.isNotEmpty() }
+            products += CsvProduct(name, price, options, stock, list(cell(aliasesCol)))
         }
         return CsvResult(products, errors)
     }

@@ -113,7 +113,7 @@ class InsightsRepositoryIntegrationTest {
         val variant = UUID.randomUUID()
         owner.sql("INSERT INTO product (id, business_id, code, name, price_minor) VALUES (:id, :b, 'SNK', 'Sneaker', 50000)")
             .param("id", product).param("b", A).update()
-        owner.sql("INSERT INTO variant (id, business_id, product_id, colour, size, stock) VALUES (:id, :b, :p, 'black', '42', 3)")
+        owner.sql("INSERT INTO variant (id, business_id, product_id, option_values, stock) VALUES (:id, :b, :p, '{black,42}', 3)")
             .param("id", variant).param("b", A).param("p", product).update()
 
         // Ama: new, ordered and confirmed today; the bot answered in 5 s.

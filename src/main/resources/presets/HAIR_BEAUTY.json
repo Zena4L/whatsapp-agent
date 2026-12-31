@@ -1,0 +1,7 @@
+{
+  "label": "Hair and beauty products",
+  "hint": "Wigs, extensions, skincare and make-up, in lengths, textures and shades.",
+  "product": { "example": "Brazilian wig", "mode": "STOCK", "options": [["Length", "12 inch, 14 inch, 16 inch"], ["Texture", "Straight, Body wave"]] },
+  "voice": { "tone": "FRIENDLY", "emoji": "SOME" },
+  "rules": { "handOffWords": ["allergy", "reaction"] }
+}

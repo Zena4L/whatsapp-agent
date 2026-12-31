@@ -169,16 +169,12 @@ object Overview {
         else -> "${d.toHours()} h"
     }
 
-    /** "SNK|black|42" → "Air sneakers black, size 42" (the code when the product is gone). Names keyed by lower-case code. */
+    /** "SNK|black|42" → "Air sneakers (black, 42)": product name (the code when the product is gone), then the option values. Names keyed by lower-case code. */
     fun stockLabel(detail: String, productNames: Map<String, String> = emptyMap()): String {
         val parts = detail.split('|').map { it.trim() }.filter { it.isNotEmpty() && it != "null" }
-            .mapIndexed { i, p -> if (i == 0) productNames[p.lowercase()] ?: p else p }
-        return when (parts.size) {
-            0 -> detail
-            1 -> parts[0]
-            2 -> "${parts[0]} ${parts[1]}"
-            else -> "${parts[0]} ${parts[1]}, size ${parts[2]}"
-        }
+        if (parts.isEmpty()) return detail
+        val name = productNames[parts[0].lowercase()] ?: parts[0]
+        return if (parts.size == 1) name else "$name (${parts.drop(1).joinToString(", ")})"
     }
 
     /** Order statuses in the seller's words. */

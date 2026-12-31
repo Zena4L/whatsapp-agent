@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Phase C.6: run the eval on each shop type's sample shop (eval/presets/<type> against eval/catalogs/<type>.json).
+#   ./eval/run-presets                 # config a
+#   ./eval/run-presets --eval.run=a,c  # more configs
+set -euo pipefail
+cd "$(dirname "$0")/.."
+for dir in eval/presets/*/; do
+  type=$(basename "$dir")
+  echo "== $type"
+  ./eval/run --eval.data="eval/presets/$type" --eval.catalog="eval/catalogs/$type.json" "$@"
+done

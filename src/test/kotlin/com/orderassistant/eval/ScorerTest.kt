@@ -20,7 +20,7 @@ class ScorerTest {
     private fun intent(vararg items: RequestedItem, type: IntentType = IntentType.PLACE_ORDER, loc: String? = "Madina") =
         CustomerIntent(type, items.toList(), loc, null, emptyList(), 0.9)
 
-    private fun item(id: String?, variant: String?, size: String?, qty: Int) = RequestedItem(id, "x", variant, size, qty)
+    private fun item(id: String?, variant: String?, size: String?, qty: Int) = RequestedItem(id, "x", listOfNotNull(variant), size, qty)
 
     @Test
     fun `exact match is order-correct`() {
@@ -108,5 +108,13 @@ class ScorerTest {
         assertFalse(Scorer.locationMatches("Madina", null))
         assertFalse(Scorer.locationMatches("Madina", "na"))
         assertTrue(Scorer.locationMatches("Madina", "Madina"))
+    }
+
+    @Test
+    fun `a size the model listed among the options still counts as the size`() {
+        val s = Scorer.score(twoSneakers, intent(RequestedItem("SNK-AIR", "x", listOf("black", "forty two"), null, 2)))
+        assertTrue(s.orderCorrect)
+        val extra = Scorer.score(twoSneakers, intent(RequestedItem("SNK-AIR", "x", listOf("black", "white"), "42", 2)))
+        assertEquals(false, extra.orderCorrect, "two colours for one item is wrong")
     }
 }

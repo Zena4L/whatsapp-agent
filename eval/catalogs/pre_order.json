@@ -1,0 +1,13 @@
+{
+  "_comment": "Synthetic sample shop for the Pre-order and importation preset (Phase C.6). Prices in GHS.",
+  "businessName": "Shop From China GH (sample)",
+  "currency": "GHS",
+  "shopType": "PRE_ORDER",
+  "deliveryAreas": ["Madina", "Kasoa", "Tema", "Osu", "Achimota"],
+  "products": [
+    { "id": "SNK-IMP", "name": "Imported sneakers", "aliases": ["sneakers", "canvas", "trainers"], "options": [{ "name": "Size", "values": ["40", "41", "42", "43", "44"] }, { "name": "Colour", "values": ["White", "Black"] }], "price": 380, "selling": { "mode": "PRE_ORDER", "arrivesInDays": 21, "depositPercent": 50 } },
+    { "id": "AIR-FRY", "name": "Air fryer", "aliases": ["airfryer", "fryer"], "options": [{ "name": "Capacity", "values": ["4 litre", "6 litre"] }], "price": 750, "selling": { "mode": "PRE_ORDER", "arrivesInDays": 28, "depositPercent": 50 } },
+    { "id": "BLENDER", "name": "Portable blender", "aliases": ["blender", "juicer"], "price": 150, "selling": { "mode": "PRE_ORDER", "arrivesInDays": 21, "depositPercent": 30 } },
+    { "id": "BAG-LUX", "name": "Ladies handbag", "aliases": ["handbag", "bag", "purse"], "options": [{ "name": "Colour", "values": ["Brown", "Black", "Cream"] }], "price": 220, "selling": { "mode": "PRE_ORDER", "arrivesInDays": 21, "depositPercent": 50 } }
+  ]
+}

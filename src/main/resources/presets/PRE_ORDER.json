@@ -1,0 +1,8 @@
+{
+  "label": "Pre-order and importation",
+  "hint": "Items ordered from abroad that arrive in a few weeks, with a deposit first.",
+  "product": { "example": "Imported sneakers", "mode": "PRE_ORDER", "arrivesInDays": 21, "depositPercent": 50, "options": [["Size", "40, 41, 42, 43"]] },
+  "voice": { "tone": "FRIENDLY", "emoji": "SOME" },
+  "rules": { "handOffWords": ["delay", "tracking", "where is my order"] },
+  "messages": { "GREETING": "Hi! I'm {bot} for {shop}. I can take your pre-order, tell you prices and when items arrive, or check on an order. What would you like?" }
+}

@@ -33,7 +33,11 @@ data class CapturedReply(val text: String, val buttons: List<ReplyButton> = empt
 data class ChatLine(val fromCustomer: Boolean, val text: String, val at: Instant, val voice: Boolean = false)
 
 /** [heard] is set for a voice note: the transcript (null if nothing usable) and how long listening took. */
-data class TestTurnResult(val replies: List<CapturedReply>, val testOrderConfirmed: Boolean, val heard: Heard? = null)
+data class TestTurnResult(
+    val replies: List<CapturedReply>, val testOrderConfirmed: Boolean, val heard: Heard? = null,
+    /** Phase C.7: what the assistant made of a photo; null when photos are off or it wasn't a photo. */
+    val seen: com.orderassistant.photos.PhotoMatch? = null,
+)
 
 /** [MessageSender] for the test chat: nothing goes to WhatsApp. */
 class CaptureSender : MessageSender {
@@ -66,6 +70,7 @@ class TestChatService(
     private val jdbc: JdbcClient,
     private val voice: VoiceNotes,
     private val shops: ShopRepository,
+    private val photos: com.orderassistant.photos.CustomerPhotos,
 ) {
     @Transactional(readOnly = true)
     fun history(businessId: UUID, sellerId: UUID, limit: Int = 40): List<ChatLine> =
@@ -113,6 +118,26 @@ class TestChatService(
         return run(business, customer, logged.id, message, heard).copy(heard = heard)
     }
 
+    /**
+     * Phase C.7: a photo sent from the test chat, with an optional caption. It is matched here (the same model and
+     * product photos as a WhatsApp photo), then the turn runs with the match.
+     */
+    fun sendPhoto(business: Business, sellerId: UUID, image: ByteArray, caption: String?): TestTurnResult {
+        val customer = testCustomer(business.id, sellerId)
+        val waMessageId = "console-in:${UUID.randomUUID()}"
+        val said = caption?.trim()?.take(1000)?.ifEmpty { null }
+        val logged = messages.recordInbound(business.id, customer.id, waMessageId, Modality.IMAGE.name, said, null, null)
+        val seen = try {
+            if (!photos.enabled) null
+            else TenantContext.asAgent(business.id) { photos.match(shops.load(business), logged.id, image, said) }
+        } catch (e: Exception) {
+            messages.markHandled(logged.id)
+            throw e
+        }
+        val message = message(business, customer, waMessageId, Modality.IMAGE, said, null)
+        return run(business, customer, logged.id, message, seen = seen).copy(seen = seen)
+    }
+
     private fun message(business: Business, customer: Customer, waMessageId: String, modality: Modality, text: String?, replyId: String?) =
         NormalizedMessage(
             businessPhoneNumberId = business.whatsappPhoneNumberId ?: "console", waMessageId = waMessageId,
@@ -120,13 +145,16 @@ class TestChatService(
             timestamp = Instant.now(), modality = modality, text = text, replyId = replyId, rawType = "console",
         )
 
-    private fun run(business: Business, customer: Customer, loggedId: UUID, message: NormalizedMessage, heard: Heard? = null): TestTurnResult {
+    private fun run(
+        business: Business, customer: Customer, loggedId: UUID, message: NormalizedMessage, heard: Heard? = null,
+        seen: com.orderassistant.photos.PhotoMatch? = null,
+    ): TestTurnResult {
         val sender = CaptureSender()
         var confirmed = false
         try {
             // The turn runs as the shop's agent, with an agent's permissions only, like a real WhatsApp turn.
             TenantContext.asAgent(business.id) {
-                agentRunner.getObject().runTurn(message, InboundContext(business, customer, loggedId), sender, heard)
+                agentRunner.getObject().runTurn(message, InboundContext(business, customer, loggedId), sender, heard, seen)
             }
         } finally {
             messages.markHandled(loggedId)

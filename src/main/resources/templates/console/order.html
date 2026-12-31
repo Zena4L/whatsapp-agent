@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
       th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
-<head><title>Order · Order Assistant</title></head>
+<head><title>Order · ChatCounter</title></head>
 <body>
 <section class="stack">
   <div class="page-head wide">
@@ -23,18 +23,34 @@
           <tbody>
             <tr th:each="l : ${view.lines}">
               <td><span th:text="${l.productName}">Air sneakers</span>
-                <span class="small muted" th:if="${l.colour != null or l.size != null}" th:text="|${l.colour != null ? l.colour : ''} ${l.size != null ? 'size ' + l.size : ''}|">black size 42</span></td>
+                <span class="small muted" th:if="${l.choice != null}" th:text="${l.choice}">black, size 42</span>
+                <span class="small line-detail" th:each="d : ${l.details}" th:text="|${d.name}: “${d.value}”|">Message on the cake: “Happy birthday”</span>
+                <span class="small muted" th:if="${l.unitPriceMinor < l.listPriceMinor}" th:text="|${money.format(l.unitPriceMinor)} each (quantity price)|"></span></td>
               <td class="num" th:text="${l.qty}">2</td>
               <td class="num" th:text="${money.format(l.unitPriceMinor * l.qty)}">GHS 900</td>
             </tr>
             <tr><td colspan="2" th:text="${o.byBus} ? 'Delivery to the bus station' : 'Delivery'">Delivery</td><td class="num" th:text="${money.format(o.deliveryFeeMinor)}">GHS 20</td></tr>
             <tr class="total"><td colspan="2">Total</td><td class="num" th:text="${money.format(o.totalMinor)}">GHS 920</td></tr>
+            <tr th:if="${view != null and view.depositMinor > 0}"><td colspan="2">Deposit to pay first (pre-order)</td><td class="num" th:text="${money.format(view.depositMinor)}">GHS 100</td></tr>
           </tbody>
         </table>
       </div>
 
-      <div class="card">
-        <h2>Delivery</h2>
+      <div class="card" th:if="${booking != null}">
+        <h2>Booking</h2>
+        <dl class="facts wide">
+          <dt>When</dt><dd th:text="${booking}">Sat 9 Jan, 10:00–13:00</dd>
+          <dt>Where</dt><dd th:text="${view.serviceAtHome == true} ? 'At the customer\'s home' : 'At your shop'">At your shop</dd>
+        </dl>
+      </div>
+
+      <div class="card" th:if="${view != null and view.pickup}">
+        <h2>Pickup</h2>
+        <p>The customer collects this order from your shop.</p>
+      </div>
+
+      <div class="card" th:if="${(o.deliveryLocation != null or booking == null) and (view == null or !view.pickup)}">
+        <h2 th:text="${booking != null and view.serviceAtHome == true} ? 'Address and delivery' : 'Delivery'">Delivery</h2>
         <dl class="facts wide">
           <dt>Customer said</dt><dd th:text="${o.deliveryLocation != null ? o.deliveryLocation : '–'}">Adum, Kumasi</dd>
           <dt>Region</dt><dd th:text="${o.deliveryRegion != null ? o.deliveryRegion : '–'}">Ashanti</dd>
@@ -58,6 +74,7 @@
     <div class="stack">
       <div class="card" th:if="${canSend or canDeliver or canCancel}">
         <h2>Next step</h2>
+        <p class="notice warn small" th:if="${payFirst and canSend}" th:text="|Your rule: orders are paid in full before they go out. ${left} still to pay.|">Your rule: paid in full first.</p>
         <p class="hint" th:unless="${windowOpen}">The customer last wrote more than 24 hours ago, so WhatsApp won't let us message them about this change.</p>
         <form method="post" th:if="${canSend}" th:action="@{/console/orders/{id}/out(id=${o.id})}" class="stack-sm">
           <label class="tick"><input type="checkbox" name="notify" value="true" th:checked="${windowOpen}" th:disabled="${!windowOpen}"> Tell the customer it's on its way</label>

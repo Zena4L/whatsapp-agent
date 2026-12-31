@@ -22,3 +22,13 @@ private fun likeEscape(s: String): String = s.replace("\\", "\\\\").replace("%",
 
 fun ResultSet.uuid(column: String): UUID = getObject(column, UUID::class.java)
 fun ResultSet.instant(column: String): Instant? = getTimestamp(column)?.toInstant()
+
+/** A TEXT[] column as a list (empty for NULL). */
+fun ResultSet.strings(column: String): List<String> =
+    (getArray(column)?.array as? Array<*>)?.mapNotNull { it as? String } ?: emptyList()
+
+/**
+ * SQL for a variant's option values as " Black 42" (with a leading space, empty without options), for the short
+ * "2 × Air sneakers Black 42" item lists. [alias] is the variant's table alias.
+ */
+fun optionsSuffixSql(alias: String = "v"): String = "coalesce(' ' || nullif(array_to_string($alias.option_values, ' '), ''), '')"

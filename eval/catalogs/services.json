@@ -1,0 +1,13 @@
+{
+  "_comment": "Synthetic sample shop for the Beauty and other services preset (Phase C.6). Prices in GHS.",
+  "businessName": "Braids by Efua (sample)",
+  "currency": "GHS",
+  "shopType": "SERVICES",
+  "deliveryAreas": ["Madina", "Adenta", "East Legon"],
+  "products": [
+    { "id": "KNOTLESS", "name": "Knotless braids", "aliases": ["knotless", "braids"], "options": [{ "name": "Length", "values": ["Shoulder", "Mid-back", "Waist"] }], "price": 300, "selling": { "mode": "SERVICE", "durationMinutes": 240, "serviceAt": "BOTH" } },
+    { "id": "CORNROWS", "name": "Cornrows", "aliases": ["all back", "cornrow"], "price": 120, "selling": { "mode": "SERVICE", "durationMinutes": 90, "serviceAt": "SHOP" } },
+    { "id": "GEL-NAILS", "name": "Gel nails", "aliases": ["nails", "gel polish", "manicure"], "price": 150, "selling": { "mode": "SERVICE", "durationMinutes": 60, "serviceAt": "SHOP" } },
+    { "id": "MAKEUP", "name": "Bridal make-up", "aliases": ["makeup", "make up", "beat"], "price": 600, "selling": { "mode": "SERVICE", "durationMinutes": 120, "serviceAt": "HOME" } }
+  ]
+}

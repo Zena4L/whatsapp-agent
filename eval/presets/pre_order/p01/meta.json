@@ -1,0 +1,28 @@
+{
+  "id": "p01",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "AIR-FRY",
+        "variant": null,
+        "size": "6 litre",
+        "qty": 1
+      }
+    ],
+    "delivery": {
+      "location": null,
+      "time": null
+    }
+  }
+}

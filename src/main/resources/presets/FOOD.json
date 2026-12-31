@@ -1,0 +1,9 @@
+{
+  "label": "Food and drinks",
+  "hint": "Meals, cakes and drinks made to order, with a cut-off time for same-day orders.",
+  "product": { "example": "Jollof with chicken", "mode": "MADE_TO_ORDER", "leadDays": 0, "options": [["Portion", "Regular, Large"]], "details": "e.g. Message on the cake" },
+  "voice": { "tone": "PLAYFUL", "emoji": "SOME" },
+  "rules": { "cutOff": "10:00", "handOffWords": ["allergy", "allergic"] },
+  "hours": [[1, "08:00", "18:00"], [2, "08:00", "18:00"], [3, "08:00", "18:00"], [4, "08:00", "18:00"], [5, "08:00", "18:00"], [6, "08:00", "18:00"]],
+  "messages": { "GREETING": "Hi! I'm {bot} for {shop}. Tell me what you'd like to eat and I'll take your order. You can also ask about prices or check on an order." }
+}

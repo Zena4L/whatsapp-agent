@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Settings · ChatCounter</title></head>
+<body>
+<section>
+  <div class="page-head">
+    <h1>Shop rules</h1>
+    <p>How your assistant handles orders. These rules are followed in code: prices, totals and payment details always come from here and your product list.</p>
+  </div>
+  <div class="cols">
+    <div class="stack">
+      <form class="card" id="hours" method="post" th:action="@{/console/hours}">
+        <div class="card-head">
+          <div><h2>Opening hours</h2><p>Services are booked inside these hours (at least an hour ahead, up to two weeks out). Outside them the assistant follows your away rule below. Leave every day closed to stay open all the time.</p></div>
+        </div>
+        <div class="hours">
+          <div class="hours-row" th:each="h : ${hours}">
+            <span class="hours-day" th:text="${h.label}">Monday</span>
+            <label class="tick"><input type="checkbox" th:name="|closed_${h.day}|" value="1" th:checked="${h.closed}" th:attr="aria-label=|${h.label} closed|"> Closed</label>
+            <input type="time" th:name="|open_${h.day}|" th:value="${h.open}" th:attr="aria-label=|${h.label} opens|" step="1800">
+            <span class="muted">to</span>
+            <input type="time" th:name="|close_${h.day}|" th:value="${h.close}" th:attr="aria-label=|${h.label} closes|" step="1800">
+          </div>
+        </div>
+        <div class="field"><label for="capacity">Bookings at the same time</label>
+          <input id="capacity" name="capacity" type="number" min="1" max="50" th:value="${capacity}">
+          <span class="small muted">How many customers you can serve at once (for example, the number of stylists).</span></div>
+        <div class="row"><button class="btn btn-secondary" type="submit">Save hours</button></div>
+      </form>
+
+      <form class="card stack" id="shop-type" method="post" th:action="@{/console/settings/preset}">
+        <div class="card-head">
+          <div><h2>Kind of shop</h2><p>Suggested rules, a greeting, the assistant's tone and (for food and services) opening hours. Only settings you haven't set are filled in; nothing you've chosen changes.</p></div>
+        </div>
+        <div class="field"><label for="preset-type">What you sell</label>
+          <select id="preset-type" name="type">
+            <option th:each="p : ${presets}" th:value="${p.type.name()}" th:text="${p.label}" th:selected="${shopType == p.type.name()}">Fashion</option>
+          </select>
+          <span class="hint">New products also start with this kind of shop's options.</span></div>
+        <div class="row"><button class="btn btn-secondary" type="submit">Fill in suggestions</button></div>
+      </form>
+
+    </div>
+
+    <form class="card stack" method="post" th:action="@{/console/settings}" th:object="${form}">
+      <fieldset class="field wide rules">
+        <legend>Outside opening hours</legend>
+        <div class="options">
+          <label class="option"><input type="radio" name="away" value="TAKE_ORDERS" th:checked="${form.away == 'TAKE_ORDERS'}">
+            <span><strong>Keep taking orders</strong><span class="hint">Confirmations say when you'll handle the order.</span></span></label>
+          <label class="option"><input type="radio" name="away" value="AWAY_MESSAGE" th:checked="${form.away == 'AWAY_MESSAGE'}">
+            <span><strong>Send an away message</strong><span class="hint">Nothing else until you open.</span></span></label>
+          <label class="option"><input type="radio" name="away" value="HAND_OFF" th:checked="${form.away == 'HAND_OFF'}">
+            <span><strong>Pass the chat to me</strong><span class="hint">The customer is told you'll reply when you open.</span></span></label>
+        </div>
+        <div class="field away-message"><label for="away-message">Away message <span class="muted">(optional)</span></label>
+          <textarea id="away-message" name="away_message" maxlength="300" th:text="${form.awayMessage}" placeholder="e.g. We're closed for today. We'll reply from 9am tomorrow!"></textarea>
+          <span class="hint">Sent exactly as you write it. Empty: "We're closed right now. We open again tomorrow at 09:00."</span></div>
+      </fieldset>
+
+      <fieldset class="field wide rules">
+        <legend>Orders</legend>
+        <div class="fields">
+          <div class="field"><label for="minimum">Minimum order <span class="muted">(optional)</span></label>
+            <div class="input-prefix"><span th:text="${currency}">GHS</span><input id="minimum" name="minimum" type="text" inputmode="decimal" th:value="${form.minimum}" placeholder="None"></div>
+            <span class="hint">Items only, before delivery.</span></div>
+          <div class="field"><label for="cut-off">Same-day cut-off <span class="muted">(optional)</span></label>
+            <input id="cut-off" name="cut_off" type="time" th:value="${form.cutOff}">
+            <span class="hint">Orders confirmed later go out the next day.</span></div>
+          <div class="field"><label for="auto-confirm">Confirm without asking under <span class="muted">(optional)</span></label>
+            <div class="input-prefix"><span th:text="${currency}">GHS</span><input id="auto-confirm" name="auto_confirm_below" type="text" inputmode="decimal" th:value="${form.autoConfirmBelow}" placeholder="Always ask"></div>
+            <span class="hint">Empty: the customer always taps "Yes, confirm".</span></div>
+        </div>
+      </fieldset>
+
+      <fieldset class="field wide rules">
+        <legend>Delivery or pickup</legend>
+        <div class="options">
+          <label class="option"><input type="radio" name="fulfilment" value="DELIVERY" th:checked="${form.fulfilment == 'DELIVERY'}"><span><strong>Delivery only</strong></span></label>
+          <label class="option"><input type="radio" name="fulfilment" value="PICKUP" th:checked="${form.fulfilment == 'PICKUP'}"><span><strong>Pickup only</strong></span></label>
+          <label class="option"><input type="radio" name="fulfilment" value="BOTH" th:checked="${form.fulfilment == 'BOTH'}"><span><strong>Both</strong><span class="hint">The customer chooses.</span></span></label>
+        </div>
+        <div class="field"><label for="pickup-address">Pickup address</label>
+          <input id="pickup-address" name="pickup_address" type="text" maxlength="120" th:value="${form.pickupAddress}" placeholder="e.g. Oxford Street, opposite Koala, Osu">
+          <span class="hint">Also where customers come for services done at the shop.</span></div>
+      </fieldset>
+
+      <fieldset class="field wide rules">
+        <legend>Payment</legend>
+        <div class="fields">
+          <div class="field"><label for="momo-network">MoMo network</label>
+            <select id="momo-network" name="momo_network">
+              <option value="">Choose</option>
+              <option th:each="n : ${networks}" th:value="${n}" th:text="${n}" th:selected="${form.momoNetwork == n}">MTN</option>
+            </select></div>
+          <div class="field"><label for="momo-number">MoMo number</label>
+            <input id="momo-number" name="momo_number" type="tel" th:value="${form.momoNumber}" placeholder="024 123 4567"></div>
+          <div class="field wide"><label for="momo-name">Name on the MoMo account</label>
+            <input id="momo-name" name="momo_name" type="text" maxlength="120" th:value="${form.momoName}" placeholder="e.g. Ama Mensah"></div>
+          <div class="field wide"><label for="bank">Bank transfer <span class="muted">(optional)</span></label>
+            <input id="bank" name="bank" type="text" maxlength="120" th:value="${form.bank}" placeholder="e.g. GCB, account 1234567890, Ama's Closet"></div>
+          <label class="tick wide"><input type="checkbox" name="pay_on_delivery" value="1" th:checked="${form.payOnDelivery}"> Customers can pay on delivery or when they come</label>
+          <div class="field"><label for="deposit">Deposit first (%) <span class="muted">(optional)</span></label>
+            <input id="deposit" name="deposit_percent" type="number" min="0" max="100" th:value="${form.depositPercent}" placeholder="0">
+            <span class="hint">On every order. Pre-orders use their own deposit.</span></div>
+          <label class="tick wide"><input type="checkbox" name="deliver_before_paid" value="1" th:checked="${form.deliverBeforePaid}"> Orders may go out before they're fully paid</label>
+        </div>
+        <span class="hint">Customers get these details after they confirm. Empty: they're told you'll send payment details.</span>
+      </fieldset>
+
+      <fieldset class="field wide rules">
+        <legend>When a customer asks for a lower price</legend>
+        <div class="options">
+          <label class="option"><input type="radio" name="haggling" value="FIXED" th:checked="${form.haggling == 'FIXED'}">
+            <span><strong>Say my prices are fixed</strong><span class="hint">A polite reply, with any quantity prices the item has. Reword it on Messages.</span></span></label>
+          <label class="option"><input type="radio" name="haggling" value="HAND_OFF" th:checked="${form.haggling == 'HAND_OFF'}">
+            <span><strong>Pass the chat to me</strong><span class="hint">You decide. The assistant never gives a discount itself.</span></span></label>
+        </div>
+      </fieldset>
+
+      <fieldset class="field wide rules">
+        <legend>When to pass the chat to you</legend>
+        <div class="fields">
+          <div class="field wide"><label for="hand-off-words">Words <span class="muted">(optional)</span></label>
+            <input id="hand-off-words" name="hand_off_words" type="text" maxlength="400" th:value="${form.handOffWords}" placeholder="e.g. damaged, exchange, wrong size">
+            <span class="hint">A message with one of these comes straight to you; the customer is told you'll reply. "Refund", "complaint", "scam" and asking for a person always do. Separate with commas.</span></div>
+          <div class="field"><label for="hand-off-above">Orders from <span class="muted">(optional)</span></label>
+            <div class="input-prefix"><span th:text="${currency}">GHS</span><input id="hand-off-above" name="hand_off_above" type="text" inputmode="decimal" th:value="${form.handOffAbove}" placeholder="Never"></div>
+            <span class="hint">Big orders come to you instead of a proposal.</span></div>
+          <div class="field"><label for="max-same">Same question asked</label>
+            <select id="max-same" name="max_same_question">
+              <option th:each="n : ${#numbers.sequence(1, 5)}" th:value="${n}" th:text="|${n} time${n == 1 ? '' : 's'}|" th:selected="${form.maxSameQuestion == '' + n}">2 times</option>
+            </select>
+            <span class="hint">Then the chat comes to you instead of asking again.</span></div>
+        </div>
+      </fieldset>
+
+      <div class="row"><button class="btn btn-primary" type="submit">Save rules</button></div>
+    </form>
+  </div>
+</section>
+</body>
+</html>

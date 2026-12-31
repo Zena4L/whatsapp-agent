@@ -22,15 +22,16 @@ class ConfidenceScorer {
                     score *= UNKNOWN_PRODUCT
                     continue
                 }
-                if (item.variant != null && product.variants.none { it.equals(item.variant, ignoreCase = true) }) {
-                    score *= OFF_CATALOG_OPTION
-                }
-                if (item.size != null && product.sizes.none { it.equals(item.size, ignoreCase = true) }) {
-                    score *= OFF_CATALOG_OPTION
-                }
+                // Values are already in catalog spelling (CatalogResolver), so a plain comparison finds the off-catalog ones.
+                val values = product.allOptions.flatMap { it.values }
+                val offCatalog = item.said.count { said -> values.none { it.equals(said, ignoreCase = true) } }
+                repeat(offCatalog) { score *= OFF_CATALOG_OPTION }
                 if (intent.intent == IntentType.PLACE_ORDER) {
-                    if (item.size == null && product.sizes.isNotEmpty()) score *= MISSING_REQUIRED
-                    if (item.variant == null && product.variants.size > 1) score *= MISSING_REQUIRED
+                    val unanswered = product.allOptions.count { option ->
+                        option.values.size > 1 && item.said.none { s -> option.values.any { it.equals(s, ignoreCase = true) } }
+                    }
+                    // An off-catalog value was an answer to one of the options ("size 47"), already marked down above.
+                    repeat((unanswered - offCatalog).coerceAtLeast(0)) { score *= MISSING_REQUIRED }
                 }
                 if (item.qty !in 1..MAX_REASONABLE_QTY) score *= OFF_CATALOG_OPTION
             }

@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 @AutoConfigureMockMvc
 @Testcontainers
-@org.springframework.context.annotation.Import(com.orderassistant.listening.FakeListenerConfig::class)
+@org.springframework.context.annotation.Import(com.orderassistant.listening.FakeListenerConfig::class, com.orderassistant.photos.FakeSpotterConfig::class)
 class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
 
     companion object {
@@ -83,14 +83,17 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
     @Autowired lateinit var shops: ShopRepository
     @Autowired lateinit var testChat: TestChatService
     @Autowired lateinit var listener: com.orderassistant.listening.FakeListener
+    @Autowired lateinit var spotter: com.orderassistant.photos.FakeSpotter
 
     private val signer = SignatureVerifier(SECRET)
     private val seq = AtomicInteger()
 
     @BeforeEach
     fun reset() {
+        spotter.calls.clear()
         jdbc.sql(
-            "UPDATE business SET agent_enabled = TRUE, test_order_confirmed_at = NULL, delivery_coverage = 'NATIONWIDE', station_fee_minor = 0",
+            "UPDATE business SET agent_enabled = TRUE, test_order_confirmed_at = NULL, delivery_coverage = 'NATIONWIDE', station_fee_minor = 0, " +
+                "rules = '{}', opening_hours = '[]', service_capacity = 1, voice = '{}', messages = '{}'",
         ).update()
         jdbc.sql(
             "TRUNCATE conversation_turn, order_event, customer_note, handoff, conversation_state, audio_asset, message_log, webhook_event, order_item, payment, customer_order, variant, product, delivery_zone, customer CASCADE",
@@ -140,6 +143,14 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         send("""{${header("audio")},"audio":{"id":"$mediaId","mime_type":"audio/ogg; codecs=opus","voice":true}}""")
     }
 
+    /** Phase C.7: a WhatsApp photo, optionally with a caption: the Graph API serves the media URL, then the image. */
+    private fun photo(caption: String? = null, mediaId: String = "IMG${seq.get() + 1}") {
+        graph.enqueue("/$mediaId", FakeGraphApi.Response(200, """{"url":"${graph.baseUrl}/files/$mediaId","mime_type":"image/png","sha256":"x"}"""))
+        graph.enqueue("/files/$mediaId", FakeGraphApi.Response(200, "", "image/png", bytes = com.orderassistant.photos.FakeSpotter.png()))
+        val cap = caption?.let { ""","caption":${q(it)}""" } ?: ""
+        send("""{${header("image")},"image":{"id":"$mediaId","mime_type":"image/png"$cap}}""")
+    }
+
     private fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
     private fun replies() = graph.requests.filter { it.path.endsWith("/messages") }
@@ -157,7 +168,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
     @Test
     fun `typed order goes request - confirmation buttons - confirmed order in the DB (Gate 3 flow)`() {
         extractorReturns(
-            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "forty two", 2)), "madina", "Saturday", emptyList(), 0.9),
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", listOf("black"), "forty two", 2)), "madina", "Saturday", emptyList(), 0.9),
         )
         text("pls 2 black sneakers size forty two, deliver to madina on saturday")
 
@@ -174,7 +185,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         tapButton(orderButtonId("confirm"))
 
         assertEquals(1, count("SELECT count(*) FROM customer_order WHERE status = 'CONFIRMED' AND total_minor = 72500"))
-        assertEquals(2, count("SELECT reserved FROM variant v JOIN product p ON p.id = v.product_id WHERE p.code = 'SNK-AIR' AND v.colour = 'black' AND v.size = '42'"))
+        assertEquals(2, count("SELECT reserved FROM variant v JOIN product p ON p.id = v.product_id WHERE p.code = 'SNK-AIR' AND v.option_values = '{black,42}'"))
         assertTrue(lastReply().contains("Your order is confirmed"), lastReply())
         assertEquals(2, replies().size, "one reply per message")
 
@@ -184,7 +195,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         assertTrue(lastReply().contains("already confirmed"))
 
         // Phase I.1: each turn is recorded for insights, and the order keeps its history.
-        assertEquals(1, count("SELECT count(*) FROM conversation_turn WHERE intent = 'PLACE_ORDER' AND route = 'PROPOSE_ORDER' AND order_id IS NOT NULL AND products @> '[{\"code\":\"SNK-AIR\",\"colour\":\"black\",\"qty\":2}]'"))
+        assertEquals(1, count("SELECT count(*) FROM conversation_turn WHERE intent = 'PLACE_ORDER' AND route = 'PROPOSE_ORDER' AND order_id IS NOT NULL AND products @> '[{\"code\":\"SNK-AIR\",\"options\":[\"black\"],\"qty\":2}]'"))
         assertEquals(2, count("SELECT count(*) FROM conversation_turn WHERE route = 'CONFIRM_ORDER' AND intent IS NULL"))
         assertEquals(1, count("SELECT count(*) FROM order_event WHERE from_status IS NULL AND to_status = 'PENDING_CONFIRMATION' AND actor = 'AGENT'"))
         assertEquals(1, count("SELECT count(*) FROM order_event WHERE from_status = 'PENDING_CONFIRMATION' AND to_status = 'CONFIRMED' AND actor = 'CUSTOMER'"))
@@ -209,7 +220,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
 
     @Test
     fun `clarification asks exactly one question at a time, and list taps and short answers need no LLM`() {
-        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("DRS-MAXI", "maxi dress", null, null, 1)), null, null, listOf("colour", "size"), 0.9))
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("DRS-MAXI", "maxi dress", emptyList(), null, 1)), null, null, listOf("colour", "size"), 0.9))
         text("I want the maxi dress")
 
         // Asks the colour only: one list of the dress colours.
@@ -218,10 +229,10 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         assertTrue(reply.contains("\"type\":\"list\""), reply)
         assertTrue(reply.contains("Which colour of the Maxi dress?"), reply)
         assertFalse(reply.contains("size", ignoreCase = true) && reply.contains("Which size"), reply)
-        assertTrue(reply.contains("pick:COLOUR:0:red"), reply)
+        assertTrue(reply.contains("pick:OPTION:0:Colour:red"), reply)
 
         clearInvocations(llmOperations)
-        pickRow("pick:COLOUR:0:red", "red")
+        pickRow("pick:OPTION:0:Colour:red", "red")
         reply = lastReply()
         assertTrue(reply.contains("Which size of the Maxi dress?"), reply)
 
@@ -241,7 +252,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
     // --- Phase D: nationwide delivery ---------------------------------------------------------------------
 
     private fun sneakersTo(place: String?) = extractorReturns(
-        CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "42", 2)), place, null, emptyList(), 0.9),
+        CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", listOf("black"), "42", 2)), place, null, emptyList(), 0.9),
     )
 
     private fun businessId(): UUID = jdbc.sql("SELECT id FROM business WHERE whatsapp_phone_number_id = 'PHONE_NUMBER_ID'").query(UUID::class.java).single()
@@ -315,7 +326,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
 
     @Test
     fun `typing yes after a proposal confirms it`() {
-        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("BAG-TOTE", "bag", "brown", null, 1)), "Osu", null, emptyList(), 0.9))
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("BAG-TOTE", "bag", listOf("brown"), null, 1)), "Osu", null, emptyList(), 0.9))
         text("1 brown tote bag to Osu")
         assertTrue(lastReply().contains("Shall I confirm it?"))
         text("Yes")
@@ -324,13 +335,13 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
 
     @Test
     fun `sold-out choice offers what is in stock`() {
-        jdbc.sql("UPDATE variant SET stock = 0 WHERE colour = 'black' AND size = '42'").update()
-        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "42", 1)), "Madina", null, emptyList(), 0.9))
+        jdbc.sql("UPDATE variant SET stock = 0 WHERE option_values = '{black,42}'").update()
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", listOf("black"), "42", 1)), "Madina", null, emptyList(), 0.9))
         text("black sneakers 42 to madina")
         val reply = lastReply()
         assertTrue(reply.contains("sold out"), reply)
-        assertTrue(reply.contains("pick:SIZE:0:43"), reply)
-        assertFalse(reply.contains("pick:SIZE:0:42"), reply)
+        assertTrue(reply.contains("pick:OPTION:0:Size:43"), reply)
+        assertFalse(reply.contains("pick:OPTION:0:Size:42"), reply)
         assertEquals(0, count("SELECT count(*) FROM customer_order"))
         assertEquals(1, count("SELECT count(*) FROM conversation_turn WHERE route = 'CLARIFY' AND missing_kind = 'STOCK' AND missing_detail = 'SNK-AIR|black|42'"))
     }
@@ -371,7 +382,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
 
     @Test
     fun `order status comes from the database`() {
-        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("BAG-TOTE", "bag", "cream", null, 1)), "Tema", null, emptyList(), 0.9))
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("BAG-TOTE", "bag", listOf("cream"), null, 1)), "Tema", null, emptyList(), 0.9))
         text("cream tote to tema")
         tapButton(orderButtonId("confirm"))
         extractorReturns(CustomerIntent(IntentType.ORDER_STATUS))
@@ -381,12 +392,12 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
 
     @Test
     fun `change button lets the customer edit the proposal, which replaces the old one`() {
-        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("TSH-PLN", "tee", "white", "M", 2)), "Osu", null, emptyList(), 0.9))
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("TSH-PLN", "tee", listOf("white"), "M", 2)), "Osu", null, emptyList(), 0.9))
         text("2 white tees M to Osu")
         tapButton(orderButtonId("change"))
         assertTrue(lastReply().contains("What would you like to change?"))
 
-        extractorReturns(CustomerIntent(IntentType.CHANGE_ORDER, listOf(RequestedItem("TSH-PLN", "tee", "black", "M", 2)), null, null, emptyList(), 0.9))
+        extractorReturns(CustomerIntent(IntentType.CHANGE_ORDER, listOf(RequestedItem("TSH-PLN", "tee", listOf("black"), "M", 2)), null, null, emptyList(), 0.9))
         text("make them black")
         assertTrue(lastReply().contains("2 × Plain t-shirt (black, size M)"), lastReply())
         assertTrue(lastReply().contains("Deliver to: Osu"), lastReply())
@@ -411,7 +422,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
             .query(String::class.java).single()
 
         // The model can't tell what "this one" is; the reply context can.
-        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem(null, "this one", "brown", "40", 1)), "Kasoa", null, emptyList(), 0.8))
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem(null, "this one", listOf("brown"), "40", 1)), "Kasoa", null, emptyList(), 0.8))
         textReplyingTo("I want this one, brown 40, to Kasoa", """{"from":"15550001111","id":"$answerWamid"}""")
         assertTrue(lastReply().contains("1 × Leather sandals (brown, size 40) — GHS 180"), lastReply())
         verifyCreateObject({ it.contains("replying about product SND-LEA") && it.contains("I want this one") }, CustomerIntent::class.java)
@@ -420,7 +431,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
     @Test
     fun `this one - a message sent from a catalog product orders that product (P3_5)`() {
         jdbc.sql("UPDATE product SET wa_retailer_id = 'RID-TOTE' WHERE code = 'BAG-TOTE'").update()
-        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem(null, "this", "black", null, 1)), "Osu", null, emptyList(), 0.8))
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem(null, "this", listOf("black"), null, 1)), "Osu", null, emptyList(), 0.8))
         textReplyingTo(
             "I want this in black, Osu",
             """{"from":"15550001111","id":"wamid.CATALOG1","referred_product":{"catalog_id":"CAT","product_retailer_id":"RID-TOTE"}}""",
@@ -448,7 +459,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
 
     private fun testChatFlow(business: com.orderassistant.domain.Business, seller: UUID) {
         extractorReturns(
-            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "42", 2)), "madina", null, emptyList(), 0.9),
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", listOf("black"), "42", 2)), "madina", null, emptyList(), 0.9),
         )
         val first = testChat.send(business, seller, "2 black sneakers size 42 to madina")
         val proposal = first.replies.single()
@@ -476,7 +487,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
     fun `a WhatsApp voice note is downloaded, listened to with the shop's words, and ordered like typed text (P4_1)`() {
         listener.answer = "Please two black sneakers size forty two to Madina"
         extractorReturns(
-            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "forty two", 2)), "madina", null, emptyList(), 0.9),
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", listOf("black"), "forty two", 2)), "madina", null, emptyList(), 0.9),
         )
         voiceNote("MEDIA77")
 
@@ -515,7 +526,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         // The listener is back; the retry downloads and listens again, then answers as usual.
         listener.answer = "two black sneakers size forty two to Madina"
         extractorReturns(
-            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "forty two", 2)), "madina", null, emptyList(), 0.9),
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", listOf("black"), "forty two", 2)), "madina", null, emptyList(), 0.9),
         )
         graph.enqueue("/MEDIA88", FakeGraphApi.Response(200, """{"url":"${graph.baseUrl}/files/MEDIA88","mime_type":"audio/ogg"}"""))
         graph.enqueue("/files/MEDIA88", FakeGraphApi.Response(200, "OggS-fake-voice-bytes", "audio/ogg"))
@@ -534,7 +545,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         val seller = com.orderassistant.console.SellerPrincipal(UUID.randomUUID(), business.id, "s@shop.test", "Seller", null)
         listener.answer = "2 black sneakers size 42 to madina"
         extractorReturns(
-            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "42", 2)), "madina", null, emptyList(), 0.9),
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", listOf("black"), "42", 2)), "madina", null, emptyList(), 0.9),
         )
         val audio = org.springframework.mock.web.MockMultipartFile("audio", "voice-note.webm", "audio/webm;codecs=opus", "webm-bytes".toByteArray())
         val html = mvc.perform(
@@ -550,5 +561,223 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         assertEquals(1, count("SELECT count(*) FROM audio_asset WHERE mime_type = 'audio/webm;codecs=opus' AND transcript IS NOT NULL"))
         val history = com.orderassistant.asSeller(seller) { testChat.history(business.id, seller.userId) }
         assertTrue(history.first().voice && history.first().fromCustomer && history.first().text.startsWith("2 black"), history.toString())
+    }
+
+    @Test
+    fun `made to order - no stock needed, the custom detail is kept word for word, and the daily limit holds (Phase C_2)`() {
+        jdbc.sql("UPDATE product SET selling_mode = 'MADE_TO_ORDER', lead_days = 2, daily_cap = 3, detail_names = '{Message on the card}' WHERE code = 'DRS-MAXI'").update()
+        jdbc.sql("UPDATE variant SET stock = 0 WHERE product_id = (SELECT id FROM product WHERE code = 'DRS-MAXI')").update()
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("DRS-MAXI", "maxi dress", listOf("red"), "L", 2)), "Madina", null, emptyList(), 0.9))
+        text("2 red maxi dresses size L to madina")
+        assertTrue(lastReply().contains("For the Maxi dress, please send the message on the card."), lastReply())
+
+        // The answer is taken as it is: no LLM, even for words that look like chat.
+        clearInvocations(llmOperations)
+        val message = "Happy birthday, Ama! 🎂 Love, Kofi"
+        text(message)
+        verifyNoInteractions(llmOperations)
+        val proposal = lastReply()
+        assertTrue(proposal.contains("2 × Maxi dress (red, size L) — GHS 520"), proposal)
+        assertTrue(proposal.contains("Message on the card: \\\"Happy birthday, Ama!"), proposal)
+        assertTrue(proposal.contains("Made to order: ready in 2 days"), proposal)
+
+        tapButton(orderButtonId("confirm"))
+        assertTrue(lastReply().contains("Your order is confirmed"), lastReply())
+        assertEquals(0, count("SELECT coalesce(sum(reserved), 0) FROM variant"), "nothing is reserved for made-to-order items")
+        assertEquals("[{\"name\": \"Message on the card\", \"value\": \"$message\"}]",
+            jdbc.sql("SELECT details::text FROM order_item").query(String::class.java).single())
+
+        // 2 of 3 taken today: a second order for 2 is told only 1 is left.
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("DRS-MAXI", "maxi dress", listOf("blue"), "M", 2)), "Madina", null, emptyList(), 0.9))
+        text("2 blue maxi dresses size M to madina")
+        assertTrue(lastReply().contains("We can only take 1 more Maxi dress today."), lastReply())
+    }
+
+    @Test
+    fun `pre-order - the proposal and confirmation ask for the deposit, worked out in code (Phase C_2)`() {
+        jdbc.sql("UPDATE product SET selling_mode = 'PRE_ORDER', arrives_in_days = 14, deposit_percent = 50 WHERE code = 'SNK-AIR'").update()
+        jdbc.sql("UPDATE variant SET stock = 0 WHERE product_id = (SELECT id FROM product WHERE code = 'SNK-AIR')").update()
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", listOf("black"), "42", 1)), "Madina", null, emptyList(), 0.9))
+        text("black sneakers 42 to madina")
+        val proposal = lastReply()
+        assertTrue(proposal.contains("Pre-order: arrives in about 14 days"), proposal)
+        assertTrue(proposal.contains("Total: GHS 375"), proposal)
+        assertTrue(proposal.contains("Deposit to pay first: GHS 175 (50% of the pre-order)"), proposal)
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE deposit_minor = 17500 AND total_minor = 37500"))
+
+        tapButton(orderButtonId("confirm"))
+        assertTrue(lastReply().contains("Please pay the deposit of GHS 175 first"), lastReply())
+        assertEquals(0, count("SELECT coalesce(sum(reserved), 0) FROM variant"))
+    }
+
+    @Test
+    fun `service - a booking is a tapped free time with no address, and a time taken meanwhile is offered again (Phase C_3)`() {
+        val hours = (1..7).joinToString(",", "[", "]") { """{"day":$it,"open":"00:00","close":"23:30"}""" }
+        jdbc.sql("UPDATE business SET opening_hours = CAST('$hours' AS jsonb), service_capacity = 1").update()
+        jdbc.sql(
+            """
+            WITH p AS (INSERT INTO product (id, business_id, code, name, price_minor, selling_mode, duration_minutes, service_at)
+                       SELECT gen_random_uuid(), id, 'BRAIDS', 'Knotless braids', 30000, 'SERVICE', 180, 'SHOP' FROM business RETURNING id, business_id)
+            INSERT INTO variant (id, business_id, product_id, option_values, stock) SELECT gen_random_uuid(), business_id, id, '{}', 0 FROM p
+            """.trimIndent(),
+        ).update()
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("BRAIDS", "knotless braids")), null, null, emptyList(), 0.9))
+        text("I want to book knotless braids")
+        val list = lastReply()
+        assertTrue(list.contains("When would you like the Knotless braids? It takes 3 hours."), list)
+        val slot = Regex("pick:SLOT:0:([0-9T:-]+)").find(list)!!.groupValues[1]
+
+        clearInvocations(llmOperations)
+        pickRow("pick:SLOT:0:$slot", "time")
+        verifyNoInteractions(llmOperations)
+        val proposal = lastReply()
+        assertTrue(proposal.contains("When: "), proposal)
+        assertTrue(proposal.contains("Where: at Ama's Closet"), proposal)
+        assertTrue(proposal.contains("Total: GHS 300"), proposal)
+        assertFalse(proposal.contains("Deliver to"), proposal)
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE scheduled_at IS NOT NULL AND service_location = 'SHOP' AND delivery_location IS NULL AND delivery_fee_minor = 0"))
+
+        // Someone else books the same time before this customer confirms (capacity 1).
+        jdbc.sql(
+            """
+            CREATE TEMP TABLE other AS SELECT * FROM customer_order;
+            UPDATE other SET id = gen_random_uuid(), status = 'CONFIRMED', source_message_id = NULL;
+            INSERT INTO customer_order SELECT * FROM other;
+            DROP TABLE other
+            """.trimIndent(),
+        ).update()
+        tapButton(orderButtonId("confirm"))
+        assertTrue(lastReply().contains("Sorry, that time isn't free any more. When would you like the Knotless braids?"), lastReply())
+        assertFalse(lastReply().contains("pick:SLOT:0:$slot\""), "the taken time is not offered again")
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE status = 'PENDING_CONFIRMATION'"))
+    }
+
+    private fun setRules(json: String) = jdbc.sql("UPDATE business SET rules = CAST(:r AS jsonb)").param("r", json).update()
+
+    @Test
+    fun `pickup - the customer chooses pickup by tap, pays no delivery and is told how to pay (Phase C_4)`() {
+        setRules("""{"fulfilment":"BOTH","pickupAddress":"Oxford Street, Osu","payment":{"momoNetwork":"MTN","momoNumber":"0241234567","momoName":"Ama Mensah"}}""")
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("DRS-MAXI", "maxi dress", listOf("red"), "L", 1)), null, null, emptyList(), 0.9))
+        text("1 red maxi dress size L")
+        assertTrue(lastReply().contains("Would you like it delivered, or will you pick it up at Ama's Closet, Oxford Street, Osu?"), lastReply())
+
+        clearInvocations(llmOperations)
+        pickRow("pick:FULFIL:0:PICKUP", "I'll pick it up")
+        verifyNoInteractions(llmOperations)
+        val proposal = lastReply()
+        assertTrue(proposal.contains("Pickup: Ama's Closet, Oxford Street, Osu"), proposal)
+        assertTrue(proposal.contains("Total: GHS 260"), proposal)
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE pickup AND delivery_location IS NULL AND delivery_fee_minor = 0"))
+
+        tapButton(orderButtonId("confirm"))
+        assertTrue(lastReply().contains("Collect it at Ama's Closet, Oxford Street, Osu. You can pay by MTN MoMo to 0241234567 (Ama Mensah)."), lastReply())
+    }
+
+    @Test
+    fun `a hand-off word passes the chat to the seller without the LLM (Phase C_4)`() {
+        setRules("""{"handOffWords":["damaged"]}""")
+        clearInvocations(llmOperations)
+        text("The dress came damaged")
+        verifyNoInteractions(llmOperations)
+        assertTrue(lastReply().contains("I've passed your message to Ama's Closet"), lastReply())
+        assertEquals(listOf("Customer wrote \"damaged\""), jdbc.sql("SELECT reason FROM handoff").query(String::class.java).list())
+    }
+
+    @Test
+    fun `last price gets the fixed-price reply without the LLM, and the order carries on (Phase C_8)`() {
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("DRS-MAXI", "maxi dress", listOf("red"), "L", 1)), null, null, emptyList(), 0.9))
+        text("1 red maxi dress size L")
+        assertTrue(lastReply().contains("What's your delivery address?"), lastReply())
+
+        clearInvocations(llmOperations)
+        text("last price?")
+        verifyNoInteractions(llmOperations)
+        assertTrue(lastReply().contains("Sorry, our prices are fixed, so that's already our best price. Would you like to go ahead?"), lastReply())
+        assertEquals(0, count("SELECT count(*) FROM handoff"))
+
+        text("Madina")
+        assertTrue(lastReply().contains("1 × Maxi dress (red, size L)") && lastReply().contains("Total: GHS 285"), lastReply())
+    }
+
+    @Test
+    fun `last price goes to the seller when the shop chose that (Phase C_8)`() {
+        setRules("""{"haggling":"HAND_OFF"}""")
+        clearInvocations(llmOperations)
+        text("Please reduce the price of the maxi dress")
+        verifyNoInteractions(llmOperations)
+        assertTrue(lastReply().contains("I've passed your message to Ama's Closet"), lastReply())
+        assertEquals(listOf("Asked for a lower price"), jdbc.sql("SELECT reason FROM handoff").query(String::class.java).list())
+    }
+
+    @Test
+    fun `small orders are confirmed without asking when the seller chose that (Phase C_4)`() {
+        setRules("""{"autoConfirmBelowMinor":30000}""")
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("DRS-MAXI", "maxi dress", listOf("red"), "L", 1)), "Madina", null, emptyList(), 0.9))
+        text("1 red maxi dress size L to madina")
+        val reply = lastReply()
+        assertTrue(reply.contains("1 × Maxi dress (red, size L)") && reply.contains("Your order is confirmed ✅ Total: GHS 285."), reply)
+        assertFalse(reply.contains("Yes, confirm"), reply)
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE status = 'CONFIRMED'"))
+        assertEquals(1, count("SELECT coalesce(sum(reserved), 0) FROM variant"))
+    }
+
+    @Test
+    fun `the seller's own wording and sign-off are used, with the total from the order (Phase C_5)`() {
+        setRules("""{"autoConfirmBelowMinor":30000}""")
+        jdbc.sql("UPDATE business SET voice = CAST(:v AS jsonb), messages = CAST(:m AS jsonb)")
+            .param("v", """{"signOff":"– Ama"}""").param("m", """{"CONFIRMED":"Medaase! Your total is {total}.{payment}"}""").update()
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("DRS-MAXI", "maxi dress", listOf("red"), "L", 1)), "Madina", null, emptyList(), 0.9))
+        text("1 red maxi dress size L to madina")
+        val reply = lastReply()
+        assertTrue(reply.contains("Total: GHS 285\\nMedaase! Your total is GHS 285. Ama's Closet will send you payment details shortly. – Ama\""), reply)
+    }
+
+    @Test
+    fun `a customer's photo of a product gets its price and stock, and "it" then means that product (Phase C_7)`() {
+        spotter.answer = com.orderassistant.photos.SpotAnswer("DRS-MAXI", true, listOf("NOT-A-CODE"))
+        photo()
+        val reply = lastReply()
+        assertTrue(reply.contains("That looks like our Maxi dress. GHS 260") && reply.contains("Would you like to order it?"), reply)
+        assertEquals(1, count("SELECT count(*) FROM photo_match WHERE product_code = 'DRS-MAXI' AND candidates = '{}' AND length(sha256) = 64"))
+        assertEquals(1, spotter.calls.size)
+
+        // No product named in the next message: the one we just talked about.
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem(null, "it", listOf("red"), "M", 1)), "Madina", null, emptyList(), 0.9))
+        text("I want it in red, size M, to Madina")
+        assertTrue(lastReply().contains("1 × Maxi dress (red, size M)"), lastReply())
+    }
+
+    @Test
+    fun `a photo the model isn't sure of offers the likely products first, and invented codes are dropped (Phase C_7)`() {
+        spotter.answer = com.orderassistant.photos.SpotAnswer("SND-LEA", false, listOf("MADE-UP", "SNK-AIR"))
+        photo()
+        val reply = lastReply()
+        assertTrue(reply.contains("Thanks for the photo! Which of our items is it?") && reply.contains("Leather sandals") && reply.contains("Air sneakers"), reply)
+        assertFalse(reply.contains("MADE-UP"), reply)
+        // The guesses come first; the rest of the shop follows so a weak guess isn't the only choice.
+        assertTrue(reply.indexOf("Leather sandals") < reply.indexOf("Maxi dress") && reply.indexOf("Air sneakers") < reply.indexOf("Maxi dress"), reply)
+        assertEquals(1, count("SELECT count(*) FROM photo_match WHERE product_code IS NULL AND candidates = '{SND-LEA,SNK-AIR}'"))
+    }
+
+    @Test
+    fun `a photo whose caption names a product is read like a message, and the vision model being down retries the turn (Phase C_7)`() {
+        spotter.answer = com.orderassistant.photos.SpotAnswer(null, false, emptyList())
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SND-LEA", "sandals", listOf("brown"), "40", 1)), "Madina", null, emptyList(), 0.9))
+        photo("2 of these sandals please, brown size 40, Madina")
+        assertTrue(lastReply().contains("Leather sandals (brown, size 40)"), lastReply())
+
+        spotter.answer = null
+        val before = replies().size
+        photo()
+        assertEquals(before, replies().size, "no reply while the model is down")
+        assertEquals(1, count("SELECT count(*) FROM message_log WHERE direction = 'IN' AND modality = 'IMAGE' AND handled_at IS NULL"))
+    }
+
+    @Test
+    fun `a tap-to-order link's product code picks the product (Phase C_7)`() {
+        extractorReturns(CustomerIntent(IntentType.PLACE_ORDER, emptyList(), null, null, emptyList(), 0.9))
+        text("Hi! I'd like to order Maxi dress (DRS-MAXI)")
+        assertTrue(lastReply().contains("Maxi dress"), lastReply())
+        assertTrue(lastReply().contains("colour", ignoreCase = true), lastReply())
     }
 }

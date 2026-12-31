@@ -1,0 +1,28 @@
+{
+  "id": "f01",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "JOL-CHK",
+        "variant": null,
+        "size": "Large",
+        "qty": 2
+      }
+    ],
+    "delivery": {
+      "location": "Madina",
+      "time": null
+    }
+  }
+}

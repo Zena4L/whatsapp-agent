@@ -68,7 +68,7 @@ SELECT status, total_minor / 100.0 AS total_ghs, delivery_fee_minor / 100.0 AS f
 FROM customer_order ORDER BY created_at DESC LIMIT 5;
 
 -- reserved stock in the dev shop
-SELECT p.name, v.colour, v.size, v.stock, v.reserved
+SELECT p.name, p.option_names, v.option_values, v.stock, v.reserved
 FROM variant v JOIN product p ON p.id = v.product_id JOIN business b ON b.id = v.business_id
 WHERE b.whatsapp_phone_number_id = 'DEV_PNID' AND v.reserved > 0;
 
@@ -89,13 +89,20 @@ With the app started by `./scripts/dev-chat-app.sh` (it turns on the manual conn
 1. Open http://localhost:8081/console and create a shop (any email, password of 10+ characters).
 2. **Connect WhatsApp**: under "Connect by hand", enter a made-up phone number id such as `100000000001`. Leave the token empty: the dev launcher's fake token is used.
 3. **Shop profile**: type a name and watch the greeting preview change; add what you sell.
-4. **Products & delivery**: add a product with colours and sizes, or import a CSV (there is a template link). Delivery (Phase D):
+4. **Products & delivery**: add a product with up to 3 options of any name (Colour and Size, or Length and Texture for a wig, Storage for a phone), or import a CSV (there is a template link; extra options go in `option: <Name>` columns). Then ask for it in the test chat: the bot asks about each option by its name. Under "How is it sold?" try **Made to order** (ready in N days, an optional limit per day), **Pre-order** (arrives in N days or on a date, with a deposit %) or **One of a kind**; add details to ask for ("Message on the cake") and quantity prices ("6+ 20"). The proposal shows the details word for word, the timing, bulk prices and the deposit.
+   - **Services (Phase C.3)**: set **Opening hours for bookings** (untick Closed for the days you work; "Bookings at the same time" is how many customers you serve at once), then add a product sold as **Service** with how long it takes and where (at the shop, at the customer's home, or either). In the test chat say "I want to book braids on Saturday": the bot lists free Saturday times (at least an hour ahead, up to two weeks out). Tap one, or type "Saturday 2pm". An at-shop booking asks for no address; a home visit asks for one in your delivery areas only. The proposal shows When and Where, and the order page shows the booking. With no opening hours the chat goes to you.
+
+   Delivery (Phase D):
    - **Nationwide** (new shops start here): set the fee to take parcels to the bus station (0 if free). Buyers outside your areas pay the bus or driver on arrival.
    - **Only specific locations**: buyers elsewhere are told where you deliver.
    - **Your delivery areas**: e.g. Osu 20. For a nationwide shop these are the places your own rider covers.
    - In the test chat, order without an address: the agent asks for one. Try a full address (`Hse 15, Anaji, near the Shell station, Takoradi`), a spelling slip (`Takradi`), an address in one of your areas, and a made-up village. Each gets a priced proposal, or for a specific-locations shop a clear "we only deliver to ...". Asked twice without an answer, the seller takes over.
-5. **Test & go live**: order something in the test chat and tap "Yes, confirm". The checklist reaches 4 of 4, the order is cancelled and its stock given back. Then press **Go live**.
-6. Chat with that shop from the terminal: `python3 scripts/dev-chat.py --phone-number-id 100000000001`.
+4a. **Kind of shop (Phase C.6)**: sign up as "Food and drinks" (or another type): Settings already has a cut-off, hand-off words and opening hours, Messages has a food greeting, and the product form starts as made to order with food examples. On Settings, "Kind of shop" → another type → "Fill in suggestions" fills only what you haven't set. To chat with a whole sample shop of one type, start the dev chat app on a fresh database with `DEV_SEED_CATALOG=eval/catalogs/services.json` (or food, hair_beauty, electronics, pre_order).
+5. **Settings (Phase C.4)**: opening hours, and what happens outside them (keep taking orders, away message, or pass to you); minimum order, same-day cut-off, "confirm without asking under"; delivery, pickup or both (with the pickup address); MoMo, bank and pay-on-delivery details and a deposit %; hand-off words, "orders from" an amount, and how many times the same question is asked. In the test chat: with "Both", an order without an address asks "delivered or pick up?"; a minimum order asks what else to add; the confirmation lists your payment details; outside your hours the away rule applies (Ghana time).
+5a. **Last price (Phase C.8)**: in the test chat, start an order and send "last price?" or "can you reduce it small": the reply says the prices are fixed (with any quantity prices the item has), and the order carries on. On Settings, "When a customer asks for a lower price" → "Pass the chat to me": the same message now goes to you (Conversations shows "Asked for a lower price"). "How much is it?" is a price question, not haggling.
+6. **Messages (Phase C.5)**: give the assistant a name, tone, emoji and a sign-off; open a message (say "Order confirmed"), reword it and watch the preview; remove `{total}` and the preview says why it can't be saved. In the test chat, "hi" uses the name and a confirmation uses your wording, with the real total and the sign-off. "Reset to default" brings the old wording back.
+7. **Test & go live**: order something in the test chat and tap "Yes, confirm". The checklist reaches 4 of 4, the order is cancelled and its stock given back. Then press **Go live**.
+7. Chat with that shop from the terminal: `python3 scripts/dev-chat.py --phone-number-id 100000000001`.
 
 Shops that are not live get no agent replies (the global `AGENT_ENABLED` must be on too).
 
@@ -111,6 +118,17 @@ The test chat has a microphone button next to Send. Tap it, speak as a customer,
   docker compose exec -T postgres psql -U orderassistant -d orderassistant -c "SELECT created_at, size_bytes, transcript FROM audio_asset ORDER BY created_at DESC LIMIT 5"
   ```
 - Ollama must be running with `gemma4-e4b-8k` (`./scripts/ollama-models.sh`). `VOICE_ENABLED=false` turns listening off.
+
+## Photos in the test chat (Phase C.7)
+
+1. On **Products & delivery**, edit a product and upload a photo in "Photo and Status link" (JPEG or PNG, under 8 MB). The product list shows a small thumbnail. With a WhatsApp number connected, the same card gives a tap-to-order caption to paste under a Status post.
+2. In the test chat, tap the camera button next to Send and pick a picture. Text in the box goes with it as the caption.
+   - A photo of a product you uploaded (a screenshot or a different angle works): "Matched: …" on the bubble, and the reply gives its price and options from your list. Then "I want it in red" orders that product.
+   - Something you don't sell: "Not sure…" or "Didn't match any product", and a list to pick from.
+   - With a caption that names a product ("how much is the tote?"), the caption is answered as usual.
+3. Paste a product's code in brackets, for example "Hi! I'd like to order Maxi dress (DRS-MAXI)": the bot goes straight to that product.
+
+Ollama must be running with `gemma4-e4b-8k`. `VISION_ENABLED=false` turns photo matching off. Customer photos are not stored; `photo_match` keeps only the hash and the result.
 
 ## Shop pages (Phase I)
 

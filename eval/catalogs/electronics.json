@@ -1,0 +1,14 @@
+{
+  "_comment": "Synthetic sample shop for the Phones and electronics preset (Phase C.6). Prices in GHS.",
+  "businessName": "Kofi Gadgets (sample)",
+  "currency": "GHS",
+  "shopType": "ELECTRONICS",
+  "deliveryAreas": ["Accra Central", "Madina", "East Legon", "Tema", "Kumasi"],
+  "products": [
+    { "id": "IP13", "name": "iPhone 13", "aliases": ["iphone 13", "ip 13"], "options": [{ "name": "Storage", "values": ["128GB", "256GB"] }, { "name": "Condition", "values": ["New", "UK-used"] }], "price": 6500 },
+    { "id": "SGA15", "name": "Samsung Galaxy A15", "aliases": ["a15", "samsung a15"], "options": [{ "name": "Storage", "values": ["128GB"] }, { "name": "Colour", "values": ["Black", "Blue"] }], "price": 2200 },
+    { "id": "PB20K", "name": "Power bank 20000mAh", "aliases": ["power bank", "powerbank"], "price": 250 },
+    { "id": "EARBUDS", "name": "Wireless earbuds", "aliases": ["earpiece", "airpods", "buds"], "options": [{ "name": "Colour", "values": ["White", "Black"] }], "price": 180 },
+    { "id": "HP-LAPTOP", "name": "HP laptop 15", "aliases": ["laptop", "hp"], "options": [{ "name": "Condition", "values": ["New", "UK-used"] }], "price": 5200 }
+  ]
+}

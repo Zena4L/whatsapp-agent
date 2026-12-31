@@ -1,0 +1,7 @@
+{
+  "label": "Fashion and thrift",
+  "hint": "Clothes, shoes and bags in colours and sizes; one-of-a-kind thrift pieces too.",
+  "product": { "example": "Maxi dress", "mode": "STOCK", "options": [["Colour", "Red, Blue, Black"], ["Size", "S, M, L, XL"]] },
+  "voice": { "tone": "FRIENDLY", "emoji": "SOME" },
+  "rules": { "handOffWords": ["exchange", "wrong size"] }
+}

@@ -37,7 +37,7 @@ class IntentExtractor(private val llm: LlmOptions) {
             Customers mix ${catalog.languagesText()}, and voice notes are transcribed automatically,
             so expect misspellings of product and place names.
 
-            Shop catalog (use these product ids and this spelling of colours and sizes):
+            Shop catalog (use these product ids and this spelling of the options, such as colours):
             ${catalog.promptText().replace("\n", "\n            ")}
 
             Delivery areas: ${catalog.deliveryAreas.joinToString(", ").ifEmpty { "-" }} (the customer may give any address in the country;
@@ -50,14 +50,14 @@ class IntentExtractor(private val llm: LlmOptions) {
               Adding to, removing from or changing an order they already placed is CHANGE_ORDER.
               Asking where their order is, when it will arrive, or whether payment was received is ORDER_STATUS.
             - Map each product the customer mentions to a catalog id. Use null only if nothing in the catalog fits.
-            - variant: use the catalog's spelling of the colour.
-            - size: copy the customer's own words for the size (e.g. "large", "forty two", "12 inch"). Do not convert it.
-            - One item per distinct colour and size. qty is the number of that exact item: "2 black sneakers" -> qty 2.
+            - options: the customer's choices other than size (colour, flavour, storage, style), in the catalog's spelling.
+            - size: copy the customer's own words for the size or length (e.g. "large", "forty two", "12 inch"). Do not convert it.
+            - One item per distinct set of choices. qty is the number of that exact item: "2 black sneakers" -> qty 2.
               If the customer gives a total and then a breakdown ("three pairs: one white, two red"), use the breakdown.
             - Voice transcripts mishear numbers that sound like words: "to" or "too" straight before a product or colour
               ("I want to black sneakers") means 2, and "for" straight before one means 4.
-            - If a number is not said, qty is 1. Never invent a size or colour that was not said: use JSON null (not the
-              text "null") and list it in unclear.
+            - If a number is not said, qty is 1. Never invent a size or option that was not said: leave it out (size JSON
+              null, not the text "null") and list it in unclear.
             - Do not work out prices or totals.
             - selfRatedConfidence: below 0.5 if the message is garbled or you had to guess.
             ${contextBlock(conversationContext)}

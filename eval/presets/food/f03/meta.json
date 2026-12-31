@@ -1,0 +1,34 @@
+{
+  "id": "f03",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "WAAKYE",
+        "variant": null,
+        "size": null,
+        "qty": 1
+      },
+      {
+        "productId": "KEL-PLT",
+        "variant": null,
+        "size": null,
+        "qty": 2
+      }
+    ],
+    "delivery": {
+      "location": "Osu",
+      "time": null
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "id": "s01",
+  "modality": "TEXT",
+  "synthetic": true,
+  "consent": {
+    "given": true,
+    "method": "synthetic"
+  },
+  "contains_pii": false,
+  "language_mix": [
+    "en"
+  ],
+  "expected": {
+    "intent": "PLACE_ORDER",
+    "items": [
+      {
+        "productId": "GEL-NAILS",
+        "variant": null,
+        "size": null,
+        "qty": 1
+      }
+    ],
+    "delivery": {
+      "location": null,
+      "time": "Friday"
+    }
+  }
+}

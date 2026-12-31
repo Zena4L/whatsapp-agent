@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Messages · ChatCounter</title></head>
+<body>
+<section>
+  <div class="page-head">
+    <h1>Messages</h1>
+    <p>How your assistant sounds, and the words it sends. Prices, totals and payment details are always filled in from your shop's records.</p>
+  </div>
+  <div class="cols messages-page">
+    <form class="card stack" method="post" th:action="@{/console/messages/voice}">
+      <div class="card-head"><div><h2>Your assistant's voice</h2><p>Used when it answers questions in its own words, and in the messages above.</p></div></div>
+      <div class="field"><label for="bot-name">Assistant's name <span class="muted">(optional)</span></label>
+        <input id="bot-name" name="bot_name" type="text" maxlength="30" th:value="${voice.botName}" placeholder="e.g. Ama">
+        <span class="hint">"Hi! I'm Ama, the assistant for …"</span></div>
+      <fieldset class="options">
+        <legend>Tone</legend>
+        <label class="option" th:each="t : ${tones}"><input type="radio" name="tone" th:value="${t.name()}" th:checked="${voice.tone == t}">
+          <span><strong th:text="${t.label}">Friendly</strong></span></label>
+      </fieldset>
+      <fieldset class="options">
+        <legend>Emoji</legend>
+        <label class="option" th:each="e : ${emojiLevels}"><input type="radio" name="emoji" th:value="${e.name()}" th:checked="${voice.emoji == e}">
+          <span><strong th:text="${e.label}">A few</strong></span></label>
+      </fieldset>
+      <fieldset class="options">
+        <legend>Reply language</legend>
+        <label class="option" th:each="l : ${languages}"><input type="radio" name="language" th:value="${l.name()}" th:checked="${voice.language == l}">
+          <span><strong th:text="${l.label}">Simple English</strong></span></label>
+        <span class="hint">For answers in its own words. The messages above are sent as you write them.</span>
+      </fieldset>
+      <div class="field"><label for="sign-off">Sign-off <span class="muted">(optional)</span></label>
+        <input id="sign-off" name="sign_off" type="text" maxlength="60" th:value="${voice.signOff}" placeholder="e.g. Medaase! – Ama">
+        <span class="hint">Added to the end of order and booking confirmations.</span></div>
+      <div class="row"><button class="btn btn-primary" type="submit">Save voice</button></div>
+    </form>
+    <div class="stack">
+      <div class="card" th:each="g : ${groups}">
+        <div class="card-head"><div><h2 th:text="${g.label}">Chatting</h2></div></div>
+        <details class="message" th:each="row : ${g.rows}" th:id="${row.anchor}" th:open="${open == row.anchor}">
+          <summary><span th:text="${row.label}">Greeting</span>
+            <span class="badge brand" th:if="${row.custom}">Your wording</span><span class="edit muted">Edit</span></summary>
+          <form method="post" th:action="@{/console/messages/{k}(k=${row.key})}" class="stack">
+            <div class="field">
+              <label th:for="|text-${row.anchor}|" class="sr-only" th:text="${row.label}">Greeting</label>
+              <textarea th:id="|text-${row.anchor}|" name="text" maxlength="600" rows="4" th:text="${row.text}"
+                        hx-trigger="input changed delay:300ms" hx-swap="outerHTML"
+                        th:attr="hx-post=@{/console/messages/{k}/preview(k=${row.key})},hx-target=|#preview-${row.anchor}|"></textarea>
+              <div class="chips" th:unless="${row.placeholders.isEmpty()}">
+                <span class="chip" th:each="p : ${row.placeholders}" th:classappend="${p.required} ? 'need'"
+                      th:text="${p.required} ? |${p.name} needed| : ${p.name}">{shop}</span>
+              </div>
+            </div>
+            <div class="small muted">What the customer sees (with sample values):</div>
+            <div th:replace="~{:: preview}"></div>
+            <div class="row">
+              <button class="btn btn-secondary" type="submit">Save</button>
+              <button class="btn btn-ghost" type="submit" th:if="${row.custom}" th:formaction="@{/console/messages/{k}/reset(k=${row.key})}">Reset to default</button>
+            </div>
+          </form>
+        </details>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<div th:fragment="preview" th:id="|preview-${row.anchor}|" class="message-preview">
+  <div class="notice error" role="alert" th:if="${row.problem}" th:text="${row.problem}">Keep {total}</div>
+  <div class="bubble shop" th:unless="${row.problem}" th:text="${row.preview}">Hi!</div>
+</div>
+</body>
+</html>

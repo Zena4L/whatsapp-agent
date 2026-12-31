@@ -61,7 +61,7 @@ class OrdersViewTest {
         val business = Business(UUID.randomUUID(), "Ama's Closet", "PNID", "GHS")
         val composer = ReplyComposer(ShopContext(business, null, null, emptyList(), emptyList()))
         val order = OrderView(UUID.randomUUID(), OrderStatus.OUT_FOR_DELIVERY, "Kumasi", null, 2500, 92500, true, at,
-            listOf(OrderLineView("Air sneakers", "black", "42", 2, 45000)))
+            listOf(OrderLineView("Air sneakers", "black, size 42", 2, 45000)))
         assertEquals("Good news: your order (2 × Air sneakers (black, size 42)) from Ama's Closet is on its way. It's going by bus: please pay the bus fare when you collect it.",
             composer.sellerUpdate(order).content)
         assertEquals("Sorry, Ama's Closet has cancelled your order (2 × Air sneakers (black, size 42)). Reason: out of stock. Message us here if you have any questions.",

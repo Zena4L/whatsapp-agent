@@ -1,0 +1,7 @@
+{
+  "label": "Phones and electronics",
+  "hint": "Phones, laptops and accessories by storage and condition (new, UK-used).",
+  "product": { "example": "iPhone 13", "mode": "STOCK", "options": [["Storage", "128GB, 256GB"], ["Condition", "New, UK-used"]] },
+  "voice": { "tone": "POLITE", "emoji": "NONE" },
+  "rules": { "handOffWords": ["warranty", "faulty", "not working"], "handOffAboveMinor": 500000 }
+}

@@ -1,0 +1,9 @@
+{
+  "label": "Beauty and other services",
+  "hint": "Braiding, nails, make-up and repairs: customers book a free time, at your place or theirs.",
+  "product": { "example": "Knotless braids", "mode": "SERVICE", "durationMinutes": 180, "serviceAt": "SHOP" },
+  "voice": { "tone": "POLITE", "emoji": "SOME" },
+  "rules": { "handOffWords": ["reschedule"] },
+  "hours": [[1, "09:00", "18:00"], [2, "09:00", "18:00"], [3, "09:00", "18:00"], [4, "09:00", "18:00"], [5, "09:00", "18:00"], [6, "09:00", "18:00"]],
+  "messages": { "GREETING": "Hi! I'm {bot} for {shop}. I can book you in, tell you prices and free times, or check on a booking. What would you like?" }
+}
