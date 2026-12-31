@@ -25,10 +25,6 @@ eval:
       description: gemma4:e4b listens, qwen3:8b extracts
       listener-model: gemma4-e4b-8k:latest
       extractor-model: qwen3-8b-8k:latest
-    b:
-      description: gemma4:e2b listens, qwen3:8b extracts
-      listener-model: gemma4-e2b-8k:latest
-      extractor-model: qwen3-8b-8k:latest
     c:
       description: gemma4:e4b listens and extracts
       listener-model: gemma4-e4b-8k:latest
