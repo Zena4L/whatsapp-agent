@@ -40,6 +40,7 @@ class DailySummaryService(
     private val tx: TransactionTemplate,
     @Value("\${app.summary.template-name:daily_summary}") private val templateName: String,
     @Value("\${app.summary.template-language:en}") private val templateLanguage: String,
+    @Value("\${app.insights.stale-cart-after:PT2H}") private val staleAfter: java.time.Duration,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -54,7 +55,7 @@ class DailySummaryService(
                 shopName = business.name,
                 date = today.from,
                 today = insights.kpis(businessId, today),
-                attention = insights.attention(businessId, STALE_AFTER, now),
+                attention = insights.attention(businessId, staleAfter, now),
                 unpaidOrders = unpaidOrders,
                 unpaidMinor = unpaidMinor,
                 currency = business.currency,
@@ -77,7 +78,15 @@ class DailySummaryService(
     }.filter { isDue(it, now) }
 
     /** Sends every due summary; returns how many went out. */
-    fun runDue(now: Instant = Instant.now()): Int = dueShops(now).count { send(it.businessId, now) }
+    fun runDue(now: Instant = Instant.now()): Int = dueShops(now).count {
+        // One shop's failure (a bad row, a query error) must not stop the others' summaries.
+        try {
+            send(it.businessId, now)
+        } catch (e: Exception) {
+            log.warn("Daily summary for {} failed: {}", it.businessId, e.message, e)
+            false
+        }
+    }
 
     /**
      * Sends one shop's summary, at most once per local day: the day is claimed first, and given back if WhatsApp
@@ -94,8 +103,9 @@ class DailySummaryService(
             to == null -> { log.warn("Daily summary for {} skipped: no usable phone number", businessId); return@asSystem false }
             phoneNumberId == null -> { log.warn("Daily summary for {} skipped: WhatsApp not connected", businessId); return@asSystem false }
         }
-        if (!claim(businessId, today, settings.sentOn)) return@asSystem false
+        // Built before the day is claimed: if building fails, the day stays unclaimed and the next run tries again.
         val summary = build(businessId, now)
+        if (!claim(businessId, today)) return@asSystem false
         try {
             sender.sendBodyTemplate(phoneNumberId!!, to!!, templateName, templateLanguage, summary.params)
             log.info("Daily summary sent for {}", businessId)
@@ -110,14 +120,12 @@ class DailySummaryService(
         }
     }
 
-    private fun claim(businessId: UUID, today: LocalDate, previous: LocalDate?): Boolean = tx.execute {
+    private fun claim(businessId: UUID, today: LocalDate): Boolean = tx.execute {
         jdbc.sql("UPDATE business SET summary_sent_on = :d WHERE id = :b AND summary_enabled AND (summary_sent_on IS NULL OR summary_sent_on < :d)")
             .param("d", Date.valueOf(today)).param("b", businessId).update() == 1
     } == true
 
     companion object {
-        private val STALE_AFTER = java.time.Duration.ofHours(2)
-
         fun isDue(c: SummaryCandidate, now: Instant): Boolean {
             val local = now.atZone(c.zone)
             return local.hour >= c.hour && (c.sentOn == null || c.sentOn.isBefore(local.toLocalDate()))

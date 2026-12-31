@@ -46,7 +46,7 @@ class WebhookProcessor(
             for (message in normalizer.normalize(payload)) handleMessage(message)
             events.markDone(event.id)
         } catch (e: Exception) {
-            val attempt = event.attempts + 1
+            val attempt = event.attempts
             val gaveUp = events.markAttemptFailed(event.id, "${e.javaClass.simpleName}: ${e.message}", settings.maxAttempts, settings.retryBackoff)
             if (gaveUp) {
                 log.error("Webhook event {} FAILED after {} attempts; it will not be retried. Inspect webhook_event.last_error.", event.id, attempt, e)
@@ -93,6 +93,12 @@ class WebhookProcessor(
             messages.release(logged.id)
             throw e
         }
-        messages.markHandled(logged.id)
+        // The reply has gone out. If recording that fails, retrying the event would answer the customer twice; the
+        // claim's lease keeps other workers off this message, so log it and move on.
+        try {
+            messages.markHandled(logged.id)
+        } catch (e: Exception) {
+            log.error("Message {} was answered but could not be marked handled", message.waMessageId, e)
+        }
     }
 }

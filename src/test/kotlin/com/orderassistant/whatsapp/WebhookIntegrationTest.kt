@@ -168,9 +168,9 @@ class WebhookIntegrationTest {
     fun `backoff doubles after each failure`() {
         deliver(fixture("text"))
         val id = jdbc.sql("SELECT id FROM webhook_event").query(java.util.UUID::class.java).single()
-        jdbc.sql("UPDATE webhook_event SET attempts = 3").update()
+        jdbc.sql("UPDATE webhook_event SET attempts = 4").update()  // the 4th attempt, counted when it was claimed
         events.markAttemptFailed(id, "boom", maxAttempts = 8, backoff = Duration.ofSeconds(5))
-        // 5 s x 2^3 = 40 s
+        // 5 s x 2^(4 - 1) = 40 s
         assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE next_attempt_at BETWEEN now() + interval '39 s' AND now() + interval '41 s'"))
     }
 

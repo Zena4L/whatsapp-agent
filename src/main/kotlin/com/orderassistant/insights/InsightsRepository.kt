@@ -1,5 +1,7 @@
 package com.orderassistant.insights
 
+import com.orderassistant.shop.PAYMENT_RECEIVED
+
 import org.springframework.context.annotation.Profile
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.access.prepost.PreAuthorize
@@ -116,11 +118,11 @@ class InsightsRepository(private val jdbc: JdbcClient) {
               SELECT extract(EPOCH FROM (
                 SELECT min(o.sent_at) FROM message_log o
                 WHERE o.business_id = m.business_id AND o.customer_id = m.customer_id AND o.direction = 'OUT'
-                  AND o.sent_by = 'AGENT' AND o.sent_at >= m.sent_at
+                  AND o.sent_at >= m.sent_at
               ) - m.sent_at) AS d
               FROM message_log m $REAL_CUSTOMER
               WHERE m.business_id = :b AND m.direction = 'IN' AND m.sent_at >= :s AND m.sent_at < :e
-            ) x WHERE d IS NOT NULL AND d < 3600
+            ) x WHERE d IS NOT NULL
             """.trimIndent(),
         )).query { rs, _ -> rs.getObject("median")?.let { (it as Number).toDouble() } to rs.getObject("p90")?.let { (it as Number).toDouble() } }.single()
         return Kpis(contacted, newContacted, orders.confirmed, orders.kept, orders.revenue, orders.customers, orders.repeat, handoffs, reply.first, reply.second)
@@ -288,7 +290,8 @@ class InsightsRepository(private val jdbc: JdbcClient) {
         val soldOut = jdbc.sql(
             """
             SELECT count(DISTINCT t.customer_id) AS n,
-                   (SELECT t2.missing_detail FROM conversation_turn t2 WHERE t2.business_id = :b AND t2.missing_kind = 'STOCK' AND t2.created_at > :since
+                   (SELECT t2.missing_detail FROM conversation_turn t2 JOIN customer c2 ON c2.id = t2.customer_id AND NOT c2.is_test
+                    WHERE t2.business_id = :b AND t2.missing_kind = 'STOCK' AND t2.created_at > :since
                     GROUP BY t2.missing_detail ORDER BY count(DISTINCT t2.customer_id) DESC LIMIT 1) AS top
             FROM conversation_turn t $REAL_TURN_CUSTOMER
             WHERE t.business_id = :b AND t.missing_kind = 'STOCK' AND t.created_at > :since
@@ -369,12 +372,12 @@ class InsightsRepository(private val jdbc: JdbcClient) {
     fun unpaid(businessId: UUID): Pair<Long, Long> = jdbc.sql(
         """
         SELECT count(*) AS n, coalesce(sum(o.total_minor - o.paid), 0) AS owed FROM (
-          SELECT o.total_minor, (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p WHERE p.order_id = o.id AND p.status IN ('RECEIVED', 'SUCCESS', 'PAID')) AS paid
+          SELECT o.total_minor, (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p WHERE p.order_id = o.id AND p.status IN (:received)) AS paid
           FROM customer_order o JOIN customer c ON c.id = o.customer_id AND NOT c.is_test
-          WHERE o.business_id = :b AND o.status IN ('CONFIRMED', 'PART_PAID', 'OUT_FOR_DELIVERY')
+          WHERE o.business_id = :b AND o.status IN ('CONFIRMED', 'PART_PAID', 'OUT_FOR_DELIVERY', 'DELIVERED')
         ) o WHERE o.paid < o.total_minor
         """.trimIndent(),
-    ).param("b", businessId).query { rs, _ -> rs.getLong("n") to rs.getLong("owed") }.single()
+    ).param("b", businessId).param("received", PAYMENT_RECEIVED).query { rs, _ -> rs.getLong("n") to rs.getLong("owed") }.single()
 
     /** The daily-summary settings, for the Overview card. */
     @PreAuthorize(CAN_READ)

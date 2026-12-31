@@ -37,6 +37,22 @@ sealed interface ConfirmResult {
 /** Who changed an order's status (order_event.actor). */
 enum class Actor { AGENT, CUSTOMER, SELLER, SYSTEM }
 
+/** Payment statuses that mean money arrived (MANUAL rows are RECEIVED; providers' webhooks later). */
+val PAYMENT_RECEIVED = listOf("RECEIVED", "SUCCESS", "PAID")
+
+/** Orders the customer said yes to and the seller hasn't cancelled: what "ordered" and "spent" count. */
+val CONFIRMED_STATUSES = listOf("CONFIRMED", "PAID", "PART_PAID", "OUT_FOR_DELIVERY", "DELIVERED")
+
+/** Phase I.5: what happened to a manual payment the seller entered. */
+sealed interface PaymentResult {
+    data object Recorded : PaymentResult
+    data object NotFound : PaymentResult
+    /** Only confirmed orders take payments: not a price still waiting, not a cancelled order. */
+    data class NotAllowed(val current: OrderStatus) : PaymentResult
+    /** More than is still owed (a typo like 4500 for 450 would otherwise mark the order paid). */
+    data class TooMuch(val owedMinor: Long) : PaymentResult
+}
+
 sealed interface StatusChange {
     data class Done(val from: OrderStatus, val order: OrderView) : StatusChange
     data class NotAllowed(val current: OrderStatus) : StatusChange
@@ -115,7 +131,12 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
         val unavailable = mutableListOf<UUID>()
         for ((variantId, qty) in items.sortedBy { it.first }) {
             val reserved = jdbc.sql(
-                "UPDATE variant SET reserved = reserved + :q WHERE id = :v AND business_id = :b AND stock - reserved >= :q",
+                // Only an option and product still on sale: a price sent before the seller removed it can't be confirmed.
+                """
+                UPDATE variant v SET reserved = v.reserved + :q
+                WHERE v.id = :v AND v.business_id = :b AND v.active AND v.stock - v.reserved >= :q
+                  AND EXISTS (SELECT 1 FROM product p WHERE p.id = v.product_id AND p.active)
+                """.trimIndent(),
             ).param("q", qty).param("v", variantId).param("b", businessId).update()
             if (reserved == 0) unavailable += variantId
         }
@@ -195,9 +216,18 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
      */
     @Transactional
     @PreAuthorize("hasAuthority('ORDER_MANAGE') and @tenant.owns(#businessId)")
-    fun recordManualPayment(businessId: UUID, orderId: UUID, amountMinor: Long, method: String, note: String?, sellerUserId: UUID?): Boolean {
+    fun recordManualPayment(businessId: UUID, orderId: UUID, amountMinor: Long, method: String, note: String?, sellerUserId: UUID?): PaymentResult {
         require(amountMinor > 0) { "Amount must be positive" }
-        lockStatus(businessId, orderId) ?: return false
+        // Checked under the order's row lock, so a cancel or another payment can't slip in between.
+        val status = lockStatus(businessId, orderId) ?: return PaymentResult.NotFound
+        if (status == OrderStatus.CANCELLED || status == OrderStatus.PENDING_CONFIRMATION) return PaymentResult.NotAllowed(status)
+        val owed = jdbc.sql(
+            """
+            SELECT o.total_minor - coalesce((SELECT sum(p.amount_minor) FROM payment p WHERE p.order_id = o.id AND p.status IN (:received)), 0)
+            FROM customer_order o WHERE o.id = :o AND o.business_id = :b
+            """.trimIndent(),
+        ).param("o", orderId).param("b", businessId).param("received", PAYMENT_RECEIVED).query(Long::class.java).single()
+        if (amountMinor > owed) return PaymentResult.TooMuch(owed.coerceAtLeast(0))
         jdbc.sql(
             """
             INSERT INTO payment (id, business_id, order_id, provider, provider_ref, amount_minor, status, raw)
@@ -208,7 +238,7 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
             .param("raw", mapper.writeValueAsString(
                 mapOf("method" to method, "note" to note?.take(200), "sellerUserId" to sellerUserId?.toString()),
             )).update()
-        return true
+        return PaymentResult.Recorded
     }
 
     private fun lockStatus(businessId: UUID, orderId: UUID): OrderStatus? =
@@ -223,9 +253,11 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
     private fun releaseReserved(businessId: UUID, orderId: UUID) {
         jdbc.sql(
             """
-            UPDATE variant v SET reserved = GREATEST(v.reserved - s.qty, 0)
+            UPDATE variant v SET reserved = GREATEST(v.reserved - s.qty, 0),
+                                 -- a retired option keeps nothing to sell: its stock shrinks with the reservation
+                                 stock = CASE WHEN v.active THEN v.stock ELSE GREATEST(v.stock - s.qty, 0) END
             FROM (SELECT variant_id, SUM(qty) AS qty FROM order_item WHERE order_id = :o AND business_id = :b GROUP BY variant_id) s
-            WHERE v.id = s.variant_id
+            WHERE v.id = s.variant_id AND v.business_id = :b
             """.trimIndent(),
         ).param("o", orderId).param("b", businessId).update()
     }

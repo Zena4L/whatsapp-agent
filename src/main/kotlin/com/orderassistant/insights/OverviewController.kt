@@ -82,7 +82,7 @@ class OverviewController(
     private fun attention(shop: UUID, model: Model) {
         val now = Instant.now()
         val names = insights.productPrices(shop).mapValues { it.value.first }
-        model.addAttribute("attention", Overview.attention(insights.attention(shop, staleCartAfter, now), currency(shop), now, names))
+        model.addAttribute("attention", Overview.attention(insights.attention(shop, staleCartAfter, now), currency(shop), now, names, staleCartAfter))
     }
 
     private fun currency(shop: UUID) = businesses.findById(shop)?.currency ?: "GHS"

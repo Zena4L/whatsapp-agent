@@ -10,6 +10,11 @@ import com.embabel.agent.core.Identities
 import com.embabel.agent.core.ProcessOptions
 import com.embabel.chat.AssistantMessage
 import com.embabel.chat.UserMessage
+import com.orderassistant.listening.Heard
+import com.orderassistant.listening.VoiceNotes
+import com.orderassistant.listening.VoiceProblem
+import com.orderassistant.listening.VoiceUnavailableException
+import com.orderassistant.sql.isVoice
 import com.orderassistant.messaging.InboundContext
 import com.orderassistant.messaging.InboundMessageHandler
 import com.orderassistant.messaging.MessageLogRepository
@@ -17,6 +22,7 @@ import com.orderassistant.messaging.botPaused
 import com.orderassistant.shop.OrderService
 import com.orderassistant.shop.ShopContext
 import com.orderassistant.shop.ShopRepository
+import com.orderassistant.whatsapp.MediaTooLargeException
 import com.orderassistant.whatsapp.MessageSender
 import com.orderassistant.whatsapp.Modality
 import com.orderassistant.whatsapp.NormalizedMessage
@@ -43,6 +49,8 @@ class AgentRunner(
     private val conversations: MessageLogConversationFactory,
     private val props: AgentProperties,
     private val customers: com.orderassistant.messaging.CustomerRepository,
+    /** P4.1: listens to voice notes; null in tests that don't need it. */
+    private val voice: VoiceNotes? = null,
 ) : InboundMessageHandler {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -55,20 +63,22 @@ class AgentRunner(
      * Runs one turn and sends its replies through [sender]: WhatsApp for real customers, a capture for the
      * console test chat (Phase S, S.5). Returns the replies that were sent.
      */
-    fun runTurn(message: NormalizedMessage, context: InboundContext, sender: MessageSender): List<AssistantMessage> {
+    fun runTurn(message: NormalizedMessage, context: InboundContext, sender: MessageSender, heard: Heard? = null): List<AssistantMessage> {
+        val shop = shops.load(context.business)
+        // Listened to first, so a seller who took the chat over can read what the customer said.
+        val (heardMessage, voiceResult) = listen(message, context, shop, heard)
         // Phase I.4: the seller took over this chat, so the bot stays quiet (the message is still logged and shown).
         if (customers.botPaused(context.business.id, context.customer.id)) {
             log.info("Bot paused for customer {}: message {} left for the seller", context.customer.id, message.waMessageId)
             return emptyList()
         }
-        val shop = shops.load(context.business)
         val state = states.load(context.business.id, context.customer.id, props.draftMaxAge)
         val turn = Turn(
-            context.business, context.customer, message, context.messageLogId, shop, state,
+            context.business, context.customer, heardMessage, context.messageLogId, shop, state,
             referredProductCode = referredProduct(message, shop),
         )
         val outbox = WhatsAppOutbox(sender, messages, turn)
-        val trigger = trigger(turn, sender) ?: return emptyList()
+        val trigger = trigger(turn, sender, voiceResult) ?: return emptyList()
 
         val conversationId = MessageLogConversationFactory.conversationId(context.business.id, context.customer.id)
         val conversation = conversations.load(conversationId, props.historyMessages) ?: conversations.create(conversationId)
@@ -100,26 +110,56 @@ class AgentRunner(
     }
 
     /** What starts the turn. Null means nothing to answer (a reaction or an unsupported message type). */
-    private fun trigger(turn: Turn, sender: MessageSender): Any? {
+    private fun trigger(turn: Turn, sender: MessageSender, heard: Heard?): Any? {
         val message = turn.message
         ButtonPress.parse(message.replyId)?.let { return it }
         val text = message.text?.trim()
         if (text.isNullOrEmpty()) {
-            if (message.modality == Modality.VOICE_NOTE || message.modality == Modality.AUDIO) {
-                // Voice notes are understood from Phase 4. Until then, say so rather than ignore the customer.
+            if (message.isVoice()) {
+                // P4.1: a voice note with no usable words. Say why rather than ignore the customer.
+                val composer = ReplyComposer(turn.shop)
                 WhatsAppOutbox(sender, messages, turn).apply {
-                    add(TextReply("Sorry, I can't listen to voice notes yet. Please type your order and I'll help right away."))
+                    add(when (heard?.problem) {
+                        VoiceProblem.OFF -> composer.voiceOff()
+                        VoiceProblem.TOO_LONG -> composer.voiceTooLong()
+                        else -> composer.voiceUnclear()
+                    })
                     flush()
                 }
             }
             return null
         }
         // Typing "yes" after a proposal means the same as tapping "Yes, confirm".
-        if (message.modality == Modality.TEXT && turn.state.asked == null && affirmative.matches(text)) {
+        if ((message.modality == Modality.TEXT || message.isVoice()) && turn.state.asked == null && isAffirmative(text)) {
             orders.pendingOrder(turn.business.id, turn.customer.id)?.let { return ButtonPress(ButtonPress.Kind.CONFIRM, it.id) }
         }
         return UserMessage(text)
     }
+
+    /**
+     * P4.1: a WhatsApp voice note is downloaded (with the shop's token) and listened to, and the turn then reads its
+     * transcript like typed text. The console test chat listens itself and passes [heard] in. A retried turn reuses
+     * what was heard the first time. A failed download or an unreachable listener is thrown, so the event is retried
+     * like any other failed turn instead of the customer being told their note was unclear.
+     */
+    private fun listen(message: NormalizedMessage, context: InboundContext, shop: ShopContext, heard: Heard?): Pair<NormalizedMessage, Heard?> {
+        if (heard != null || !message.isVoice() || !message.text.isNullOrBlank()) return message to heard
+        val notes = voice?.takeIf { it.enabled } ?: return message to Heard(null, 0, VoiceProblem.OFF)
+        val mediaId = message.mediaId ?: return message to Heard(null, 0, VoiceProblem.NO_SPEECH)
+        val result = notes.heardBefore(context.messageLogId) ?: run {
+            val audio = try {
+                client.downloadMedia(mediaId, message.businessPhoneNumberId, notes.maxBytes)
+            } catch (e: MediaTooLargeException) {
+                return message to Heard(null, 0, VoiceProblem.TOO_LONG)
+            } catch (e: Exception) {
+                throw VoiceUnavailableException("Could not download voice note ${message.waMessageId}: ${e.message}", e)
+            }
+            notes.hear(context.business.id, context.messageLogId, mediaId, audio.mimeType ?: message.mimeType, audio.bytes, VoiceNotes.hint(shop))
+        }
+        return message.copy(text = result.transcript) to result
+    }
+
+    private fun NormalizedMessage.isVoice() = isVoice(modality.name)
 
     /**
      * P3.5 "this one": the product the customer is replying about. Either a WhatsApp catalog product
@@ -134,10 +174,13 @@ class AgentRunner(
         return shop.product(productId)?.code
     }
 
-    private companion object {
-        val affirmative = Regex(
-            "(yes|yes please|yeah|yep|yh|ok|okay|ok confirm|confirm|confirmed|sure|go ahead|correct|that's right|sharp|aane|ɛyɛ|eye)[.!👍 ]*",
-            RegexOption.IGNORE_CASE,
+    internal companion object {
+        private val affirmative = Regex(
+            "(yes|yes please|yes confirm|yes please confirm|yeah|yep|yh|ok|okay|ok confirm|okay confirm|confirm|confirmed|sure|go ahead|correct|that's right|sharp|aane|ɛyɛ|eye)( please)?",
         )
+
+        /** "Yes, please." / "Okay, confirm!" / "yes 👍": punctuation (common in voice transcripts) is ignored. */
+        fun isAffirmative(text: String): Boolean =
+            affirmative.matches(text.lowercase().replace(Regex("[,.!?👍]+"), " ").replace(Regex("\\s+"), " ").trim())
     }
 }

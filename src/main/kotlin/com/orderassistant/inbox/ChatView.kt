@@ -1,6 +1,7 @@
 package com.orderassistant.inbox
 
 import tools.jackson.databind.ObjectMapper
+import com.orderassistant.sql.isVoice
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -39,7 +40,7 @@ class ChatView(private val zone: ZoneId, private val productNames: Map<String, S
                 m.sentBy == "SYSTEM" -> "system"
                 else -> "bot"
             }
-            val voice = m.modality == "VOICE_NOTE" || m.modality == "AUDIO"
+            val voice = isVoice(m.modality)
             Bubble(side, text(m, voice), if (voice) m.transcript else null, voice, clock.format(m.at.atZone(zone)),
                 if (m.direction == "IN") chip(m) else null, heading)
         }

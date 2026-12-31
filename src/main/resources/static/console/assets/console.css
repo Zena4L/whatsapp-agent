@@ -195,13 +195,26 @@ input[type=file] { font: inherit; font-size: 14px; }
 .chat-input { display: flex; gap: 8px; padding: 10px; background: #f0ece5; }
 .chat-input input { border-radius: 999px; border-color: transparent; }
 .chat-input .btn { border-radius: 999px; min-width: 44px; padding: 0 14px; }
+/* P4.1: voice notes in the test chat. */
+.chat-input .rec-btn { color: var(--ink-2); }
+.chat-input .rec-btn svg, .chat-input .btn svg { width: 20px; height: 20px; }
+.chat-input .rec-status, .chat-input .rec-cancel { display: none; }
+.chat-input.recording input, .chat-input.recording button[type="submit"] { display: none; }
+.chat-input.recording .rec-status { display: flex; align-items: center; gap: 8px; flex: 1; padding: 0 12px; border-radius: 999px; background: #fff; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.chat-input.recording .rec-cancel { display: inline-flex; }
+.chat-input.recording .rec-btn { background: #d93025; color: #fff; }
+.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #d93025; animation: blink 1.2s infinite ease-in-out; }
+.bubble.voice-bubble { white-space: normal; }
+.voice-bubble audio { display: block; width: 220px; max-width: 100%; height: 36px; margin: 4px 0; }
+.voice-bubble .heard-meta { display: block; margin-top: 3px; font-size: 11.5px; color: var(--ink-3); }
+.voice-bubble .muted { display: block; }
 .typing { display: none; align-self: flex-start; background: var(--bubble-in); padding: 10px 14px; border-radius: 12px; border-top-left-radius: 4px; }
 .typing span { display: inline-block; width: 6px; height: 6px; margin: 0 2px; border-radius: 50%; background: var(--ink-3); animation: blink 1.2s infinite ease-in-out; }
 .typing span:nth-child(2) { animation-delay: .15s; }
 .typing span:nth-child(3) { animation-delay: .3s; }
 .htmx-request .typing, .typing.htmx-request { display: block; }
 @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .typing span { animation: none; } * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .typing span, .rec-dot { animation: none; } * { transition: none !important; } }
 
 /* ---- Checklist and go-live ---- */
 .progress { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }

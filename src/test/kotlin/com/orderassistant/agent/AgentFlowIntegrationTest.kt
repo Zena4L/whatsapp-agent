@@ -44,6 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 @AutoConfigureMockMvc
 @Testcontainers
+@org.springframework.context.annotation.Import(com.orderassistant.listening.FakeListenerConfig::class)
 class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
 
     companion object {
@@ -81,6 +82,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
     @Autowired lateinit var businesses: BusinessRepository
     @Autowired lateinit var shops: ShopRepository
     @Autowired lateinit var testChat: TestChatService
+    @Autowired lateinit var listener: com.orderassistant.listening.FakeListener
 
     private val signer = SignatureVerifier(SECRET)
     private val seq = AtomicInteger()
@@ -101,6 +103,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         graph.requests.clear()
         graph.default = { FakeGraphApi.Response(200, """{"messages":[{"id":"wamid.OUT${seq.incrementAndGet()}"}]}""") }
         clearInvocations(llmOperations)
+        listener.answer = "hello"; listener.calls.clear()
     }
 
     // --- helpers -------------------------------------------------------------------------------------------
@@ -129,6 +132,13 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
     private fun tapButton(id: String) = send("""{${header("interactive")},"interactive":{"type":"button_reply","button_reply":{"id":${q(id)},"title":"x"}}}""")
     private fun pickRow(id: String, title: String) =
         send("""{${header("interactive")},"interactive":{"type":"list_reply","list_reply":{"id":${q(id)},"title":${q(title)}}}}""")
+
+    /** A WhatsApp voice note: the Graph API serves the media URL, then the bytes. */
+    private fun voiceNote(mediaId: String = "MEDIA${seq.get() + 1}") {
+        graph.enqueue("/$mediaId", FakeGraphApi.Response(200, """{"url":"${graph.baseUrl}/files/$mediaId","mime_type":"audio/ogg; codecs=opus","sha256":"x"}"""))
+        graph.enqueue("/files/$mediaId", FakeGraphApi.Response(200, "OggS-fake-voice-bytes", "audio/ogg"))
+        send("""{${header("audio")},"audio":{"id":"$mediaId","mime_type":"audio/ogg; codecs=opus","voice":true}}""")
+    }
 
     private fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
@@ -460,5 +470,85 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         // Start over: a fresh conversation, the old one set aside.
         testChat.reset(business.id, seller)
         assertEquals(0, testChat.history(business.id, seller).size)
+    }
+
+    @Test
+    fun `a WhatsApp voice note is downloaded, listened to with the shop's words, and ordered like typed text (P4_1)`() {
+        listener.answer = "Please two black sneakers size forty two to Madina"
+        extractorReturns(
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "forty two", 2)), "madina", null, emptyList(), 0.9),
+        )
+        voiceNote("MEDIA77")
+
+        assertTrue(lastReply().contains("Total: GHS 725"), lastReply())
+        assertTrue(graph.requests.any { it.path.endsWith("/MEDIA77") && it.headers["Authorization"]?.single() == "Bearer TEST_TOKEN" })
+        val (size, hint) = listener.calls.single()
+        assertEquals("OggS-fake-voice-bytes".length, size)
+        assertTrue(hint!!.contains("Air sneakers") && hint.contains("black"), hint)
+        assertEquals(1, count("SELECT count(*) FROM audio_asset WHERE media_id = 'MEDIA77' AND transcript = 'Please two black sneakers size forty two to Madina' AND size_bytes = 21 AND length(sha256) = 64"))
+        assertEquals(1, count("SELECT count(*) FROM message_log WHERE direction = 'IN' AND modality = 'VOICE_NOTE' AND text LIKE 'Please two black%'"))
+        assertEquals(1, count("SELECT count(*) FROM conversation_turn WHERE modality = 'VOICE_NOTE' AND route = 'PROPOSE_ORDER'"))
+    }
+
+    @Test
+    fun `a voice note with no speech in it asks the customer to send it again or type (P4_1)`() {
+        listener.answer = "  \"[no speech]\"  "
+        voiceNote()
+        assertTrue(lastReply().contains("couldn't make out that voice note"), lastReply())
+        assertEquals(1, replies().size)
+        verifyNoInteractions(llmOperations)
+        assertEquals(1, count("SELECT count(*) FROM audio_asset WHERE transcript IS NULL"))
+
+        listener.answer = "  \"\"  "  // an empty answer means the same
+        voiceNote()
+        assertTrue(lastReply().contains("couldn't make out that voice note"), lastReply())
+    }
+
+    @Test
+    fun `when the listener is down the voice note is retried later, not answered with 'couldn't make out' (P4_1)`() {
+        listener.answer = null   // the listener is down
+        voiceNote("MEDIA88")
+        assertEquals(0, replies().size, "nothing said to the customer yet")
+        assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE status = 'PENDING' AND attempts = 1 AND last_error LIKE '%Voice%'"))
+        assertEquals(0, count("SELECT count(*) FROM audio_asset"))
+
+        // The listener is back; the retry downloads and listens again, then answers as usual.
+        listener.answer = "two black sneakers size forty two to Madina"
+        extractorReturns(
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "forty two", 2)), "madina", null, emptyList(), 0.9),
+        )
+        graph.enqueue("/MEDIA88", FakeGraphApi.Response(200, """{"url":"${graph.baseUrl}/files/MEDIA88","mime_type":"audio/ogg"}"""))
+        graph.enqueue("/files/MEDIA88", FakeGraphApi.Response(200, "OggS-fake-voice-bytes", "audio/ogg"))
+        jdbc.sql("UPDATE webhook_event SET next_attempt_at = now()").update()
+        while (processor.processNext()) { }
+
+        assertEquals(1, replies().size)
+        assertTrue(lastReply().contains("Total: GHS 725"), lastReply())
+        assertEquals(1, count("SELECT count(*) FROM audio_asset WHERE transcript LIKE 'two black%'"))
+        assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE status = 'DONE' AND attempts = 2"))
+    }
+
+    @Test
+    fun `test chat voice note - the browser recording is listened to and answered, and shows in the history (P4_1)`() {
+        val business = businesses.findByPhoneNumberId("PHONE_NUMBER_ID")!!
+        val seller = com.orderassistant.console.SellerPrincipal(UUID.randomUUID(), business.id, "s@shop.test", "Seller", null)
+        listener.answer = "2 black sneakers size 42 to madina"
+        extractorReturns(
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "42", 2)), "madina", null, emptyList(), 0.9),
+        )
+        val audio = org.springframework.mock.web.MockMultipartFile("audio", "voice-note.webm", "audio/webm;codecs=opus", "webm-bytes".toByteArray())
+        val html = mvc.perform(
+            org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/console/test/voice").file(audio)
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user(seller))
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                .header("HX-Request", "true"),
+        ).andExpect(status().isOk).andReturn().response.contentAsString
+
+        assertTrue(html.contains("Voice note") && html.contains("“2 black sneakers size 42 to madina”") && html.contains("Heard in 1.2 s"), html)
+        assertTrue(html.contains("Total: GHS 725"), html)
+        assertEquals(0, replies().size, "nothing sent to WhatsApp")
+        assertEquals(1, count("SELECT count(*) FROM audio_asset WHERE mime_type = 'audio/webm;codecs=opus' AND transcript IS NOT NULL"))
+        val history = com.orderassistant.asSeller(seller) { testChat.history(business.id, seller.userId) }
+        assertTrue(history.first().voice && history.first().fromCustomer && history.first().text.startsWith("2 black"), history.toString())
     }
 }

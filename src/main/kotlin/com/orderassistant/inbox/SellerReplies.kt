@@ -57,7 +57,9 @@ class SellerReplies(
     @PreAuthorize("hasAuthority('CHAT_REPLY') and @tenant.owns(#businessId)")
     fun send(businessId: UUID, customerId: UUID, sellerUserId: UUID, text: String, now: Instant = Instant.now()): SendResult =
         deliver(businessId, customerId, sellerUserId, text, "SELLER", null, now).also {
-            if (it == SendResult.Sent) inbox.pause(businessId, customerId, now.plus(InboxRepository.TAKEOVER))
+            // The message is already with the customer: a failure here must not turn into an error that makes the
+            // seller send it again.
+            if (it == SendResult.Sent) afterSend("keep the chat taken over", customerId) { inbox.pause(businessId, customerId, now.plus(InboxRepository.TAKEOVER)) }
         }
 
     /**
@@ -92,8 +94,14 @@ class SellerReplies(
             log.warn("Message to customer {} failed: {}", customerId, e.message)
             return SendResult.Failed("WhatsApp didn't take the message. Try again in a moment.")
         }
-        messages.recordOutbound(businessId, customerId, wamid, if (buttons.isEmpty()) "TEXT" else "BUTTONS", body, null, orderId = orderId, sentBy = sentBy, sellerUserId = sellerUserId)
+        afterSend("log message $wamid", customerId) {
+            messages.recordOutbound(businessId, customerId, wamid, if (buttons.isEmpty()) "TEXT" else "BUTTONS", body, null, orderId = orderId, sentBy = sentBy, sellerUserId = sellerUserId)
+        }
         return SendResult.Sent
+    }
+
+    private inline fun afterSend(what: String, customerId: UUID, block: () -> Unit) {
+        try { block() } catch (e: Exception) { log.error("Sent to customer {} but could not {}", customerId, what, e) }
     }
 
     companion object {

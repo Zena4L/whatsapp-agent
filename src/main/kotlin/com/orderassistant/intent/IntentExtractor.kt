@@ -54,6 +54,8 @@ class IntentExtractor(private val llm: LlmOptions) {
             - size: copy the customer's own words for the size (e.g. "large", "forty two", "12 inch"). Do not convert it.
             - One item per distinct colour and size. qty is the number of that exact item: "2 black sneakers" -> qty 2.
               If the customer gives a total and then a breakdown ("three pairs: one white, two red"), use the breakdown.
+            - Voice transcripts mishear numbers that sound like words: "to" or "too" straight before a product or colour
+              ("I want to black sneakers") means 2, and "for" straight before one means 4.
             - If a number is not said, qty is 1. Never invent a size or colour that was not said: use JSON null (not the
               text "null") and list it in unclear.
             - Do not work out prices or totals.

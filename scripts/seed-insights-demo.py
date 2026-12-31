@@ -3,8 +3,8 @@
 Phase I: fill a LOCAL dev shop with 30 days of synthetic chats, bot turns and orders, so the Overview,
 Conversations, Orders, Customers and Insights pages have something to show.
 
-All names are made up and every phone number is 2332000xxxxx (not a real Ghanaian number range used by
-customers). Never run this against a shared or production database.
+All names are made up and every phone number is 23300xxxxxxx: after Ghana's 233 a national number never
+starts with 0, so no real customer can have one, and --clear only ever removes these. Never run this against a shared or production database.
 
     python3 scripts/seed-insights-demo.py --email ama@shop.test            # add demo data to that seller's shop
     python3 scripts/seed-insights-demo.py --email ama@shop.test --clear    # remove it again
@@ -74,7 +74,7 @@ def main():
     shop = psql(a.db, f"SELECT business_id FROM seller_user WHERE email = {lit(a.email)};")
     if not shop:
         sys.exit(f"No seller {a.email} in database {a.db}")
-    demo = f"business_id = {lit(shop)} AND wa_user_id LIKE '2332000%' AND NOT is_test"
+    demo = f"business_id = {lit(shop)} AND wa_user_id LIKE '23300%' AND NOT is_test"
     clear = f"""
         CREATE TEMP TABLE d AS SELECT id FROM customer WHERE {demo};
         CREATE TEMP TABLE o AS SELECT id FROM customer_order WHERE customer_id IN (SELECT id FROM d);
@@ -125,7 +125,7 @@ def main():
     for _ in range(a.customers):
         cid = str(uuid.uuid4())
         while True:
-            phone = f"2332000{rnd.randint(10000, 99999)}"
+            phone = f"23300{rnd.randint(1000000, 9999999)}"
             if phone not in used_numbers:
                 used_numbers.add(phone)
                 break

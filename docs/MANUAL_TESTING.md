@@ -99,6 +99,19 @@ With the app started by `./scripts/dev-chat-app.sh` (it turns on the manual conn
 
 Shops that are not live get no agent replies (the global `AGENT_ENABLED` must be on too).
 
+## Voice notes in the test chat (P4.1)
+
+The test chat has a microphone button next to Send. Tap it, speak as a customer, then tap it again to send (✕ drops the recording; it stops by itself after a minute). The note goes through the same listener as a WhatsApp voice note (`app.voice.model`, the shop's products and areas as spelling hints), and the agent answers the transcript.
+
+- Use your own Chrome, Safari or Firefox on `http://localhost:8081/console/test` and allow the microphone when asked. The microphone is blocked inside the Claude app's browser pane.
+- Each voice bubble shows what was heard and how long listening took ("Heard in 1.2 s"), with a player for your own recording, so you can compare what you said with what the bot understood.
+- Things worth trying: quantities ("I want two black sneakers"), Twi or Pidgin, a place name, background noise, and a recording with no speech at all (you should get "Sorry, I couldn't make out that voice note…", never an order).
+- Transcripts are kept on `audio_asset` and in `message_log.text`; the audio itself is not stored yet:
+  ```bash
+  docker compose exec -T postgres psql -U orderassistant -d orderassistant -c "SELECT created_at, size_bytes, transcript FROM audio_asset ORDER BY created_at DESC LIMIT 5"
+  ```
+- Ollama must be running with `gemma4-e4b-8k` (`./scripts/ollama-models.sh`). `VOICE_ENABLED=false` turns listening off.
+
 ## Shop pages (Phase I)
 
 Once a shop is live, the console opens on **Overview** and the left menu gains Overview, Conversations, Orders,
@@ -108,7 +121,7 @@ Customers and Insights. To see them full, give your shop 30 days of made-up data
 python3 scripts/seed-insights-demo.py --email you@shop.test
 ```
 
-`--clear` removes it again. Names are invented and numbers are `2332000xxxxx`. What to check:
+`--clear` removes it again. Names are invented and numbers are `23300xxxxxxx`, which no real Ghana number can be (data seeded before 2026-12-31 used `2332000…` and must be removed by hand). What to check:
 
 1. **Overview**: switch Today / 7 days / 30 days; the tiles compare with the period before. "Needs your attention"
    refreshes every 30 s. "Today's summary" is the text the daily WhatsApp summary sends.

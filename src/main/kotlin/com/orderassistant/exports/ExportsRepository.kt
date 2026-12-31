@@ -1,6 +1,10 @@
 package com.orderassistant.exports
 
 import org.springframework.context.annotation.Profile
+import com.orderassistant.shop.CONFIRMED_STATUSES
+import com.orderassistant.shop.PAYMENT_RECEIVED
+import com.orderassistant.sql.instant
+import com.orderassistant.sql.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.stereotype.Repository
@@ -65,7 +69,7 @@ class ExportsRepository(private val jdbc: JdbcClient) {
             SELECT o.id, o.created_at, o.status, coalesce(c.display_name, c.phone, c.wa_user_id) AS who, c.phone,
                    p.name AS product, v.colour, v.size, coalesce(i.qty, 0) AS qty, coalesce(i.unit_price_minor, 0) AS unit,
                    o.delivery_fee_minor, o.total_minor, o.delivery_region, o.delivery_location, o.delivery_by_bus,
-                   (SELECT coalesce(sum(pm.amount_minor), 0) FROM payment pm WHERE pm.order_id = o.id AND pm.status IN ('RECEIVED', 'SUCCESS', 'PAID')) AS paid
+                   (SELECT coalesce(sum(pm.amount_minor), 0) FROM payment pm WHERE pm.order_id = o.id AND pm.status IN (:received)) AS paid
             FROM customer_order o
             JOIN customer c ON c.id = o.customer_id AND NOT c.is_test
             LEFT JOIN order_item i ON i.order_id = o.id
@@ -74,7 +78,7 @@ class ExportsRepository(private val jdbc: JdbcClient) {
             WHERE o.business_id = :b $range
             ORDER BY o.created_at, o.id, p.name LIMIT :n
             """.trimIndent(),
-        ).param("b", businessId).param("n", limit)
+        ).param("b", businessId).param("n", limit).param("received", PAYMENT_RECEIVED)
         if (from != null) spec = spec.param("from", Timestamp.from(from)).param("to", Timestamp.from(to!!))
         return spec.query { rs, _ ->
             OrderLineExport(rs.getObject("id", UUID::class.java), rs.instant("created_at")!!, rs.getString("status"), rs.getString("who"),
@@ -86,10 +90,9 @@ class ExportsRepository(private val jdbc: JdbcClient) {
 
     companion object {
         const val CAN_EXPORT = "hasAuthority('INSIGHTS_VIEW') and @tenant.owns(#businessId)"
-        val CONFIRMED = listOf("CONFIRMED", "PAID", "PART_PAID", "OUT_FOR_DELIVERY", "DELIVERED")
+        val CONFIRMED = CONFIRMED_STATUSES
         /** Enough for a small shop's whole history; keeps one download bounded. */
         const val MAX_ROWS = 20_000
     }
 }
 
-private fun ResultSet.instant(column: String): Instant? = getTimestamp(column)?.toInstant()

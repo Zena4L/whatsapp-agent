@@ -4,6 +4,10 @@ server:
 spring:
   application:
     name: whatsapp-order-assistant
+  servlet:
+    multipart:                        # product CSV uploads and test-chat voice notes (app.voice.max-bytes)
+      max-file-size: 3MB
+      max-request-size: 3MB
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5434/orderassistant}
     username: ${POSTGRES_USER:orderassistant}
@@ -24,6 +28,7 @@ app:
     max-attempts: 8        # then the event is FAILED and logged at ERROR
     retry-backoff: 5s      # doubles after each failed attempt
     lease: 5m              # how long a worker owns an event before another may take it over
+    max-body-bytes: 1048576  # larger webhook bodies are refused with 413
   agent:
     enabled: ${AGENT_ENABLED:false}   # true = reply with the Embabel agent (Phase 3); overrides the echo
     extractor-role: cheapest
@@ -41,6 +46,13 @@ app:
     template-name: ${SUMMARY_TEMPLATE_NAME:daily_summary}
     template-language: ${SUMMARY_TEMPLATE_LANGUAGE:en}
     cron: "0 */10 * * * *"            # how often to look for shops whose hour has come
+  voice:                              # P4.1: customers' voice notes (WhatsApp and the console test chat)
+    enabled: ${VOICE_ENABLED:true}
+    base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+    model: ${LISTENER_MODEL:gemma4-e4b-8k:latest}   # audio-capable; the -8k alias (ollama/*.Modelfile)
+    num-ctx: 8192                     # matches the -8k alias
+    max-bytes: 400000                 # about 3 minutes of WhatsApp voice (Opus, ~2 KB a second); longer notes get "send a shorter one"
+    max-seconds: 60                   # the console test chat's recorder stops itself after this
   dev:
     seed-phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
     seed-catalog: ${DEV_SEED_CATALOG:}   # e.g. eval/catalog.json: fills the dev shop if it has no products

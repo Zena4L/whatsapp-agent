@@ -41,10 +41,17 @@ data class ProductInput(
     val aliases: List<String>,
     val colours: List<String>,
     val sizes: List<String>,
+    /** Stock for options that don't exist yet. */
     val stock: Int,
-    /** Stock for existing options, by variant id (edit form). */
-    val variantStock: Map<UUID, Int> = emptyMap(),
+    /** Edit form: each existing option's stock as the page showed it and as the seller left it, by variant id. */
+    val variantStock: Map<UUID, StockEdit> = emptyMap(),
+    /** CSV import with a stock column: every existing option is set to this (never below what orders reserved). */
+    val existingStock: Int? = null,
 )
+
+/** Only a change the seller made is applied, as a difference: sales since the page loaded are not undone. */
+/** A stock box the seller changed: [shown] is what the page showed (null from a form without it: then [wanted] is set as is). */
+data class StockEdit(val shown: Int?, val wanted: Int)
 
 /**
  * The seller's writes to their own shop (Phase S, S.3). Every statement is scoped by business id, so a seller
@@ -128,7 +135,8 @@ class ShopAdminRepository(private val jdbc: JdbcClient) {
 
     /**
      * Creates or updates a product and its colour x size options. Stock never drops below what confirmed orders
-     * have reserved. An option that is removed but still on an order keeps a row with nothing left to sell.
+     * have reserved. An option that is removed but still on an order is retired (active = false), so it can't come
+     * back on sale when that order is cancelled; adding it again brings it back.
      */
     @PreAuthorize("hasAuthority('CATALOG_EDIT') and @tenant.owns(#businessId)")
     fun saveProduct(businessId: UUID, input: ProductInput): UUID {
@@ -146,22 +154,33 @@ class ShopAdminRepository(private val jdbc: JdbcClient) {
             input.id
         }
 
-        data class Existing(val id: UUID, val colour: String?, val size: String?, val reserved: Int)
-        val existing = jdbc.sql("SELECT id, colour, size, reserved FROM variant WHERE product_id = :p AND business_id = :b")
+        data class Existing(val id: UUID, val colour: String?, val size: String?, val active: Boolean)
+        val existing = jdbc.sql("SELECT id, colour, size, active FROM variant WHERE product_id = :p AND business_id = :b")
             .param("p", productId).param("b", businessId)
-            .query { rs, _ -> Existing(rs.getObject("id", UUID::class.java), rs.getString("colour"), rs.getString("size"), rs.getInt("reserved")) }
+            .query { rs, _ -> Existing(rs.getObject("id", UUID::class.java), rs.getString("colour"), rs.getString("size"), rs.getBoolean("active")) }
             .list()
         val wanted = input.colours.ifEmpty { listOf(null) }.flatMap { c -> input.sizes.ifEmpty { listOf(null) }.map { s -> c to s } }
         fun same(a: String?, b: String?) = a?.lowercase() == b?.lowercase()
 
         for (v in existing) {
             if (wanted.any { (c, s) -> same(c, v.colour) && same(s, v.size) }) {
-                val stock = maxOf(input.variantStock[v.id] ?: input.stock, v.reserved)
-                jdbc.sql("UPDATE variant SET stock = :s WHERE id = :id").param("s", stock).param("id", v.id).update()
-            } else {
+                val edit = input.variantStock[v.id]
+                // Stock is set relative to the row as it is now (GREATEST keeps it at or above reserved), so an order
+                // confirmed or delivered since the page loaded is neither undone nor a reason for an error.
+                when {
+                    !v.active -> jdbc.sql("UPDATE variant SET active = TRUE, stock = GREATEST(:s, reserved) WHERE id = :id")
+                        .param("s", input.existingStock ?: input.stock).param("id", v.id).update()
+                    edit != null && edit.shown == null -> jdbc.sql("UPDATE variant SET stock = GREATEST(:s, reserved) WHERE id = :id")
+                        .param("s", edit.wanted).param("id", v.id).update()
+                    edit != null && edit.wanted != edit.shown -> jdbc.sql("UPDATE variant SET stock = GREATEST(stock + :d, reserved) WHERE id = :id")
+                        .param("d", edit.wanted - edit.shown!!).param("id", v.id).update()
+                    edit == null && input.existingStock != null -> jdbc.sql("UPDATE variant SET stock = GREATEST(:s, reserved) WHERE id = :id")
+                        .param("s", input.existingStock).param("id", v.id).update()
+                }
+            } else if (v.active) {
                 val onOrders = jdbc.sql("SELECT count(*) FROM order_item WHERE variant_id = :v").param("v", v.id).query(Long::class.java).single() > 0
                 if (onOrders) {
-                    jdbc.sql("UPDATE variant SET stock = reserved WHERE id = :id").param("id", v.id).update()
+                    jdbc.sql("UPDATE variant SET active = FALSE, stock = reserved WHERE id = :id").param("id", v.id).update()
                 } else {
                     jdbc.sql("DELETE FROM variant WHERE id = :id").param("id", v.id).update()
                 }

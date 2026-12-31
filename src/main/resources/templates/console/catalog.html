@@ -127,6 +127,7 @@
             <label th:each="v : ${editing.variants}">
               <span th:text="${v.colour == null and v.size == null} ? 'Stock' : |${v.colour ?: ''} ${v.size ?: ''}|">Black 41</span>
               <input type="number" min="0" th:name="|stock_${v.id}|" th:value="${v.stock}">
+              <input type="hidden" th:name="|shown_${v.id}|" th:value="${v.stock}">
               <span class="reserved" th:if="${v.reserved > 0}" th:text="|${v.reserved} on confirmed orders|"></span>
             </label>
           </div>

@@ -40,14 +40,14 @@ class OllamaAudioListener(
         val wav = converter.toWav16kMono(audio)
         val t1 = System.nanoTime()
         val text = when (mode) {
-            ListenerMode.CHAT -> viaChat(wav, hint)
+            ListenerMode.CHAT -> viaChat(wav, instructions(hint))
             ListenerMode.TRANSCRIPTIONS -> viaTranscriptions(wav, hint)
         }.trim()
         val t2 = System.nanoTime()
         return ListenResult(text = text, convertMs = (t1 - t0) / 1_000_000, listenMs = (t2 - t1) / 1_000_000)
     }
 
-    private fun viaChat(wav: ByteArray, hint: String?): String {
+    private fun viaChat(wav: ByteArray, prompt: String): String {
         val body = mapOf(
             "model" to model,
             "stream" to false,
@@ -56,7 +56,7 @@ class OllamaAudioListener(
             "messages" to listOf(
                 mapOf(
                     "role" to "user",
-                    "content" to instructions(hint),
+                    "content" to prompt,
                     // Ollama passes audio to audio-capable models through the images field.
                     "images" to listOf(Base64.getEncoder().encodeToString(wav)),
                 ),
@@ -102,10 +102,21 @@ class OllamaAudioListener(
         "--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n".toByteArray()
 
     companion object {
+        /** What the listener returns for a note with no speech in it (see [VoiceNotes.clean]). */
+        const val NO_SPEECH = "[no speech]"
+
+        /**
+         * Tested live (P4.1) on tone, noise and silence: without the no-speech rule the model listed the hint's
+         * products as if ordered. Any example phrase in here ("I want 3 ...") leaks into silent notes the same way,
+         * so there are none. "Write numbers as digits" was dropped too: it merged "the bob, 12 inch" into "112 inch". A separate
+         * "is anyone speaking? yes/no" call was tried too and dropped: it said "no" to 5 of the 10 eval samples.
+         */
         fun instructions(hint: String?): String = buildString {
             append("Transcribe this WhatsApp voice note from a customer of a shop in Ghana, word for word. ")
+            append("If there is no clear human speech in it (silence, noise, music or a tone), reply exactly $NO_SPEECH. ")
+            append("Never add words that were not spoken. ")
             append("The speaker may mix English, Twi and Ghanaian Pidgin; write Twi words in standard Twi spelling. ")
-            if (!hint.isNullOrBlank()) append("Words that may appear: $hint ")
+            if (!hint.isNullOrBlank()) append("The word list below only helps with spelling; do not use it to fill in anything. Words that may appear: $hint ")
             append("Output only the transcript, nothing else.")
         }
     }

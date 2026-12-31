@@ -28,7 +28,7 @@ class ShopRepository(private val jdbc: JdbcClient) {
             }
             .single()
         val variants = jdbc.sql(
-            "SELECT id, business_id, product_id, colour, size, stock, reserved FROM variant WHERE business_id = :b ORDER BY colour NULLS FIRST, size NULLS FIRST",
+            "SELECT id, business_id, product_id, colour, size, stock, reserved FROM variant WHERE business_id = :b AND active ORDER BY colour NULLS FIRST, size NULLS FIRST",
         ).param("b", business.id)
             .query { rs, _ ->
                 Variant(

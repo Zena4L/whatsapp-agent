@@ -24,12 +24,13 @@ class WebhookEventRepository(private val jdbc: JdbcClient, private val platform:
     /**
      * Claims the oldest event that is due: sets a lease so no other worker takes it until the lease ends.
      * The claim is a single UPDATE, so it holds after the statement commits (unlike a bare SELECT ... FOR UPDATE).
-     * An expired lease means the previous worker died mid-event; the event is taken over.
+     * An expired lease means the previous worker died mid-event; the event is taken over. The attempt is counted here,
+     * so an event that crashes its worker every time still runs out of attempts instead of looping forever.
      */
     fun claimNext(maxAttempts: Int, lease: Duration): WebhookEvent? = platform.run {
         jdbc.sql(
             """
-            UPDATE webhook_event SET locked_until = now() + make_interval(secs => :lease)
+            UPDATE webhook_event SET locked_until = now() + make_interval(secs => :lease), attempts = attempts + 1
             WHERE id = (
                 SELECT id FROM webhook_event
                 WHERE status = 'PENDING' AND attempts < :max AND next_attempt_at <= now()
@@ -48,7 +49,7 @@ class WebhookEventRepository(private val jdbc: JdbcClient, private val platform:
         jdbc.sql(
             """
             UPDATE webhook_event
-            SET status = 'DONE', attempts = attempts + 1, processed_at = now(), last_error = NULL, locked_until = NULL
+            SET status = 'DONE', processed_at = now(), last_error = NULL, locked_until = NULL
             WHERE id = :id
             """.trimIndent(),
         ).param("id", id).update()
@@ -56,16 +57,16 @@ class WebhookEventRepository(private val jdbc: JdbcClient, private val platform:
     }
 
     /**
-     * Records a failed attempt and schedules the next one after [backoff] x 2^(attempts so far).
+     * Records a failed attempt (already counted by [claimNext]) and schedules the next one after [backoff] x 2^(attempts before it).
      * Returns true when this was the last attempt and the event is now FAILED.
      */
     fun markAttemptFailed(id: UUID, error: String, maxAttempts: Int, backoff: Duration): Boolean = platform.run {
         jdbc.sql(
             """
             UPDATE webhook_event
-            SET attempts = attempts + 1, last_error = :error, locked_until = NULL,
-                next_attempt_at = now() + make_interval(secs => :backoff * power(2, attempts)),
-                status = CASE WHEN attempts + 1 >= :max THEN 'FAILED' ELSE 'PENDING' END
+            SET last_error = :error, locked_until = NULL,
+                next_attempt_at = now() + make_interval(secs => :backoff * power(2, greatest(attempts - 1, 0))),
+                status = CASE WHEN attempts >= :max THEN 'FAILED' ELSE 'PENDING' END
             WHERE id = :id
             RETURNING status
             """.trimIndent(),

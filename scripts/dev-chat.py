@@ -120,7 +120,7 @@ def main():
     p.add_argument("--app", default=f"http://localhost:{os.environ.get('SERVER_PORT', '8081')}")
     p.add_argument("--graph-port", type=int, default=8099, help="port of the fake Graph API (the app's graph-base-url)")
     p.add_argument("--phone-number-id", default=os.environ.get("DEV_CHAT_PHONE_NUMBER_ID", "DEV_PNID"))
-    p.add_argument("--customer", help="customer number; default: a random fake 2332000xxxxx number")
+    p.add_argument("--customer", help="customer number; default: a random fake 23300xxxxxxx number (no real Ghana number starts 2330)")
     p.add_argument("--timeout", type=float, default=120, help="seconds to wait for a reply (local LLMs are slow)")
     args = p.parse_args()
 
@@ -133,7 +133,7 @@ def main():
                          f"Close it, or find what holds the port with: lsof -iTCP:{args.graph_port} -sTCP:LISTEN")
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    new_customer = lambda: f"2332000{random.randint(10000, 99999)}"
+    new_customer = lambda: f"23300{random.randint(1000000, 9999999)}"
     customer = args.customer or new_customer()
     print(f"Fake Graph API on http://localhost:{args.graph_port} | app {args.app} | shop {args.phone_number_id} | you are {customer}")
     print("Type a message. Numbers tap buttons/list rows. /pin LAT,LNG [name] = send a location. /new = new customer, /quit = exit.")

@@ -1,6 +1,7 @@
 package com.orderassistant.console
 
 import org.springframework.context.annotation.Profile
+import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.core.CredentialsContainer
 import org.springframework.security.core.GrantedAuthority
@@ -89,12 +90,19 @@ class SignupService(
         if (form.displayName.isBlank()) throw SignupException("Enter your name.")
         if (!emailPattern.matches(email)) throw SignupException("Enter a valid email address.")
         if (form.password.length < MIN_PASSWORD) throw SignupException("Use a password of at least $MIN_PASSWORD characters.")
+        // BCrypt reads at most 72 bytes and Spring Security refuses longer input (it was a 500 for long passphrases).
+        if (form.password.toByteArray(Charsets.UTF_8).size > MAX_PASSWORD_BYTES) throw SignupException("Use a password of at most $MAX_PASSWORD_BYTES characters.")
         val hash = encoder.encode(form.password)!!
-        return platform.run { create(shopName, email, form.displayName, hash) }
+        return try {
+            platform.run { create(shopName, email, form.displayName, hash) }
+        } catch (e: DuplicateKeyException) {
+            // Two sign-ups with the same email at the same moment: the unique index catches the second.
+            throw SignupException(EMAIL_TAKEN)
+        }
     }
 
     private fun create(shopName: String, email: String, displayName: String, hash: String): SellerPrincipal {
-        if (users.emailTaken(email)) throw SignupException("There is already an account with that email. Log in instead.")
+        if (users.emailTaken(email)) throw SignupException(EMAIL_TAKEN)
         val businessId = UUID.randomUUID()
         jdbc.sql("INSERT INTO business (id, name, agent_enabled) VALUES (:id, :n, FALSE)").param("id", businessId).param("n", shopName).update()
         val userId = users.insert(businessId, email, displayName, hash)
@@ -103,6 +111,8 @@ class SignupService(
 
     private companion object {
         const val MIN_PASSWORD = 10
+        const val MAX_PASSWORD_BYTES = 72
+        const val EMAIL_TAKEN = "There is already an account with that email. Log in instead."
         val emailPattern = Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")
     }
 }

@@ -8,7 +8,8 @@ data class CsvProduct(
     val priceMinor: Long,
     val colours: List<String>,
     val sizes: List<String>,
-    val stock: Int,
+    /** Null when the sheet gives no stock: existing options keep theirs, new ones start at 0. */
+    val stock: Int?,
     val aliases: List<String>,
 )
 
@@ -47,21 +48,27 @@ object ProductCsv {
             val price = parsePrice(cell(priceCol))
             if (price == null) { errors += "Row $line ($name): price \"${cell(priceCol)}\" is not a number."; continue }
             val stockText = cell(stockCol)
-            val stock = if (stockText.isEmpty()) 0 else stockText.toIntOrNull()?.takeIf { it >= 0 }
-            if (stock == null) { errors += "Row $line ($name): stock \"$stockText\" is not a whole number."; continue }
+            val stock = if (stockText.isEmpty()) null else stockText.toIntOrNull()?.takeIf { it >= 0 }
+            if (stockText.isNotEmpty() && stock == null) { errors += "Row $line ($name): stock \"$stockText\" is not a whole number."; continue }
             products += CsvProduct(name, price, list(cell(coloursCol)), list(cell(sizesCol)), stock, list(cell(aliasesCol)))
         }
         return CsvResult(products, errors)
     }
 
-    /** "450", "GHS 90.50", "1,200" -> minor units. Null if not a non-negative amount. */
+    /**
+     * "450", "GHS 90.50", "₵1,200" -> minor units. Null for anything else: stripping every non-digit used to read
+     * "2 for 100" as 2100 and "450 (was 500)" as 450500, and a very long number crashed the page.
+     */
     fun parsePrice(text: String): Long? {
-        val cleaned = text.replace(Regex("[^0-9.]"), "")
-        if (cleaned.isEmpty() || cleaned.count { it == '.' } > 1) return null
-        val major = cleaned.toBigDecimalOrNull() ?: return null
-        if (major.scale() > 2) return null
-        return major.multiply(BigDecimal(100)).longValueExact()
+        val m = PRICE.matchEntire(text.trim()) ?: return null
+        val major = m.groupValues[1].replace(",", "").toBigDecimalOrNull() ?: return null
+        if (major > MAX_PRICE) return null
+        val minor = m.groupValues[2].padEnd(2, '0').ifEmpty { "00" }
+        return major.toLong() * 100 + minor.toLong()
     }
+
+    private val PRICE = Regex("""(?i)(?:GHS|GH₵|GHC|₵|[A-Z]{3})?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?""")
+    private val MAX_PRICE = BigDecimal(100_000_000)
 
     private fun list(cell: String) = cell.split(';', '|').map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
 

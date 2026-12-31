@@ -10,3 +10,6 @@ eval/data/
 eval/results/
 *.log
 eval/synthetic/*/audio.ogg
+
+# Python bytecode
+__pycache__/

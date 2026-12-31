@@ -1,6 +1,8 @@
 package com.orderassistant.inbox
 
 import org.springframework.context.annotation.Profile
+import com.orderassistant.shop.CONFIRMED_STATUSES
+import com.orderassistant.sql.likeContains
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.stereotype.Repository
@@ -54,12 +56,12 @@ class InboxRepository(private val jdbc: JdbcClient) {
             BOT -> "AND (c.bot_paused_until IS NULL OR c.bot_paused_until <= :now) AND h.reason IS NULL"
             else -> ""
         }
-        val search = if (query.isNullOrBlank()) "" else "AND (c.display_name ILIKE :q OR c.phone ILIKE :q OR c.wa_user_id ILIKE :q)"
+        val search = if (query.isNullOrBlank()) "" else "AND (c.display_name ILIKE :q ESCAPE '\\' OR c.phone ILIKE :q ESCAPE '\\' OR c.wa_user_id ILIKE :q ESCAPE '\\')"
         return jdbc.sql(
             """
             SELECT c.id, coalesce(c.display_name, c.phone, c.wa_user_id) AS name, c.phone, c.bot_paused_until,
                    l.text, l.modality, l.direction, l.sent_at, l.sent_by, h.reason,
-                   (SELECT count(*) FROM customer_order o WHERE o.customer_id = c.id AND o.status <> 'CANCELLED') AS orders
+                   (SELECT count(*) FROM customer_order o WHERE o.customer_id = c.id AND o.status IN (:confirmed)) AS orders
             FROM customer c
             JOIN LATERAL (SELECT m.text, m.modality, m.direction, m.sent_at, m.sent_by FROM message_log m
                           WHERE m.business_id = c.business_id AND m.customer_id = c.id ORDER BY m.sent_at DESC LIMIT 1) l ON TRUE
@@ -67,8 +69,8 @@ class InboxRepository(private val jdbc: JdbcClient) {
             WHERE c.business_id = :b AND NOT c.is_test $where $search
             ORDER BY l.sent_at DESC LIMIT :n
             """.trimIndent(),
-        ).param("b", businessId).param("now", Timestamp.from(now)).param("n", limit)
-            .apply { if (!query.isNullOrBlank()) param("q", "%${query.trim()}%") }
+        ).param("b", businessId).param("now", Timestamp.from(now)).param("n", limit).param("confirmed", CONFIRMED_STATUSES)
+            .apply { if (!query.isNullOrBlank()) param("q", likeContains(query)) }
             .query { rs, _ ->
                 ChatSummary(rs.uuid("id"), rs.getString("name"), rs.getString("phone"), rs.getString("text"), rs.getString("modality"),
                     rs.getString("direction"), rs.instant("sent_at")!!, rs.instant("bot_paused_until"), rs.getString("reason"), rs.getLong("orders"), rs.getString("sent_by"))
@@ -82,13 +84,13 @@ class InboxRepository(private val jdbc: JdbcClient) {
         SELECT c.id, coalesce(c.display_name, c.phone, c.wa_user_id) AS name, c.phone, c.wa_user_id, c.created_at, c.tags, c.bot_paused_until,
                (SELECT max(sent_at) FROM message_log m WHERE m.business_id = c.business_id AND m.customer_id = c.id AND m.direction = 'IN') AS last_in,
                h.reason, h.created_at AS handoff_at,
-               (SELECT count(*) FROM customer_order o WHERE o.customer_id = c.id AND o.status NOT IN ('CANCELLED', 'PENDING_CONFIRMATION')) AS orders,
-               (SELECT coalesce(sum(o.total_minor), 0) FROM customer_order o WHERE o.customer_id = c.id AND o.status NOT IN ('CANCELLED', 'PENDING_CONFIRMATION')) AS spent
+               (SELECT count(*) FROM customer_order o WHERE o.customer_id = c.id AND o.status IN (:confirmed)) AS orders,
+               (SELECT coalesce(sum(o.total_minor), 0) FROM customer_order o WHERE o.customer_id = c.id AND o.status IN (:confirmed)) AS spent
         FROM customer c
         LEFT JOIN LATERAL (SELECT reason, created_at FROM handoff WHERE customer_id = c.id AND resolved_at IS NULL ORDER BY created_at DESC LIMIT 1) h ON TRUE
         WHERE c.business_id = :b AND c.id = :c AND NOT c.is_test
         """.trimIndent(),
-    ).param("b", businessId).param("c", customerId).query { rs, _ ->
+    ).param("b", businessId).param("c", customerId).param("confirmed", CONFIRMED_STATUSES).query { rs, _ ->
         @Suppress("UNCHECKED_CAST")
         val tags = (rs.getArray("tags")?.array as? Array<String>)?.toList() ?: emptyList()
         ChatCustomer(rs.uuid("id"), rs.getString("name"), rs.getString("phone"), rs.getString("wa_user_id"), rs.instant("created_at")!!, tags,

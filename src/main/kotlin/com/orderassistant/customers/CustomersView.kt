@@ -1,6 +1,7 @@
 package com.orderassistant.customers
 
 import com.orderassistant.inbox.ChatMessage
+import com.orderassistant.sql.isVoice
 import com.orderassistant.inbox.ChatView
 import com.orderassistant.insights.Overview
 import com.orderassistant.orders.OrdersView
@@ -82,7 +83,7 @@ object CustomersView {
 
         val raws = mutableListOf<Raw>()
         messages.forEach { m ->
-            val voice = m.modality == "VOICE_NOTE" || m.modality == "AUDIO"
+            val voice = isVoice(m.modality)
             val title = when {
                 m.direction == "IN" && voice -> "Sent a voice note"
                 m.direction == "IN" && m.modality == "LOCATION" -> "Shared a location"

@@ -1,6 +1,11 @@
 package com.orderassistant.orders
 
 import org.springframework.context.annotation.Profile
+import com.orderassistant.shop.PAYMENT_RECEIVED
+import com.orderassistant.sql.instant
+import com.orderassistant.sql.uuid
+import com.orderassistant.sql.likePrefix
+import com.orderassistant.sql.likeContains
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.stereotype.Repository
@@ -55,7 +60,7 @@ class OrdersRepository(private val jdbc: JdbcClient) {
             """
             SELECT o.id, o.customer_id, coalesce(c.display_name, c.phone, c.wa_user_id) AS who, o.total_minor, o.status, o.created_at,
                    o.updated_at, o.delivery_region, o.delivery_by_bus, c.is_test,
-                   (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p WHERE p.order_id = o.id AND p.status IN ('RECEIVED', 'SUCCESS', 'PAID')) AS paid,
+                   (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p WHERE p.order_id = o.id AND p.status IN (:received)) AS paid,
                    (SELECT string_agg(i.qty || ' × ' || p.name || coalesce(' ' || v.colour, '') || coalesce(' ' || v.size, ''), ', ' ORDER BY p.name)
                     FROM order_item i JOIN variant v ON v.id = i.variant_id JOIN product p ON p.id = v.product_id WHERE i.order_id = o.id) AS items
             FROM customer_order o JOIN customer c ON c.id = o.customer_id
@@ -66,16 +71,16 @@ class OrdersRepository(private val jdbc: JdbcClient) {
         if (f.to != null) sql.append(" AND o.created_at < :to")
         if (!f.region.isNullOrBlank()) sql.append(" AND o.delivery_region = :region")
         if (f.byBus != null) sql.append(" AND o.delivery_by_bus = :bus")
-        if (!f.query.isNullOrBlank()) sql.append(" AND (c.display_name ILIKE :q OR c.phone ILIKE :q OR c.wa_user_id ILIKE :q OR o.id::text ILIKE :qid)")
+        if (!f.query.isNullOrBlank()) sql.append(" AND (c.display_name ILIKE :q ESCAPE '\\' OR c.phone ILIKE :q ESCAPE '\\' OR c.wa_user_id ILIKE :q ESCAPE '\\' OR o.id::text ILIKE :qid ESCAPE '\\')")
         // Oldest first where the seller has work to do; newest first in the finished tabs.
         sql.append(if (f.tab == OrderTab.CONFIRMED || f.tab == OrderTab.OUT) " ORDER BY o.updated_at ASC" else " ORDER BY o.created_at DESC")
         sql.append(" LIMIT :n")
-        var spec = jdbc.sql(sql.toString()).param("b", businessId).param("statuses", f.tab.statuses).param("n", limit)
+        var spec = jdbc.sql(sql.toString()).param("b", businessId).param("statuses", f.tab.statuses).param("n", limit).param("received", PAYMENT_RECEIVED)
         f.from?.let { spec = spec.param("from", Timestamp.from(it)) }
         f.to?.let { spec = spec.param("to", Timestamp.from(it)) }
         if (!f.region.isNullOrBlank()) spec = spec.param("region", f.region)
         f.byBus?.let { spec = spec.param("bus", it) }
-        if (!f.query.isNullOrBlank()) spec = spec.param("q", "%${f.query.trim()}%").param("qid", "${f.query.trim().removePrefix("#").lowercase()}%")
+        if (!f.query.isNullOrBlank()) spec = spec.param("q", likeContains(f.query)).param("qid", likePrefix(f.query.trim().removePrefix("#").lowercase()))
         return spec.query { rs, _ ->
             OrderRow(rs.uuid("id"), rs.uuid("customer_id"), rs.getString("who"), rs.getString("items") ?: "", rs.getLong("total_minor"),
                 rs.getLong("paid"), rs.getString("status"), rs.instant("created_at")!!, rs.instant("updated_at")!!,
@@ -94,7 +99,10 @@ class OrdersRepository(private val jdbc: JdbcClient) {
 
     @PreAuthorize(CAN_READ)
     fun regions(businessId: UUID): List<String> =
-        jdbc.sql("SELECT DISTINCT delivery_region FROM customer_order WHERE business_id = :b AND delivery_region IS NOT NULL ORDER BY 1")
+        jdbc.sql(
+            "SELECT DISTINCT o.delivery_region FROM customer_order o JOIN customer c ON c.id = o.customer_id " +
+                "WHERE o.business_id = :b AND o.delivery_region IS NOT NULL AND NOT c.is_test ORDER BY 1",
+        )
             .param("b", businessId).query(String::class.java).list().filterNotNull()
 
     @PreAuthorize(CAN_READ)
@@ -102,12 +110,12 @@ class OrdersRepository(private val jdbc: JdbcClient) {
         """
         SELECT o.id, o.customer_id, coalesce(c.display_name, c.phone, c.wa_user_id) AS who, c.phone, o.status, o.created_at,
                o.delivery_location, o.delivery_region, o.delivery_time_text, o.delivery_fee_minor, o.delivery_by_bus, o.total_minor,
-               (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p WHERE p.order_id = o.id AND p.status IN ('RECEIVED', 'SUCCESS', 'PAID')) AS paid,
+               (SELECT coalesce(sum(p.amount_minor), 0) FROM payment p WHERE p.order_id = o.id AND p.status IN (:received)) AS paid,
                (SELECT max(m.sent_at) FROM message_log m WHERE m.business_id = o.business_id AND m.customer_id = o.customer_id AND m.direction = 'IN') AS last_in
         FROM customer_order o JOIN customer c ON c.id = o.customer_id
         WHERE o.business_id = :b AND o.id = :o AND NOT c.is_test
         """.trimIndent(),
-    ).param("b", businessId).param("o", orderId).query { rs, _ ->
+    ).param("b", businessId).param("o", orderId).param("received", PAYMENT_RECEIVED).query { rs, _ ->
         OrderDetail(rs.uuid("id"), rs.uuid("customer_id"), rs.getString("who"), rs.getString("phone"), rs.getString("status"),
             rs.instant("created_at")!!, rs.getString("delivery_location"), rs.getString("delivery_region"),
             rs.getString("delivery_time_text"), rs.getLong("delivery_fee_minor"), rs.getBoolean("delivery_by_bus"),
@@ -139,10 +147,7 @@ class OrdersRepository(private val jdbc: JdbcClient) {
 
     companion object {
         const val CAN_READ = "hasAuthority('INSIGHTS_VIEW') and @tenant.owns(#businessId)"
-        /** Payment statuses that mean money arrived (MANUAL rows are RECEIVED; providers' webhooks later). */
-        val RECEIVED = listOf("RECEIVED", "SUCCESS", "PAID")
     }
 }
 
-private fun ResultSet.uuid(column: String): UUID = getObject(column, UUID::class.java)
-private fun ResultSet.instant(column: String): Instant? = getTimestamp(column)?.toInstant()
+

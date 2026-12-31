@@ -17,14 +17,32 @@
         </div>
         <div class="chat-log" id="chat-log" aria-live="polite">
           <div class="bubble system" th:if="${history.isEmpty()}">Say hi, ask a price, or order something, as a customer would.</div>
-          <div th:each="m : ${history}" class="bubble" th:classappend="${m.fromCustomer} ? 'customer' : 'shop'" th:text="${m.text}"></div>
+          <th:block th:each="m : ${history}">
+            <div th:if="${!m.voice}" class="bubble" th:classappend="${m.fromCustomer} ? 'customer' : 'shop'" th:text="${m.text}"></div>
+            <div th:if="${m.voice}" class="bubble customer voice-bubble">
+              <span class="voice">Voice note</span>
+              <span class="transcript" th:if="${!m.text.isEmpty()}" th:text="|“${m.text}”|">heard</span>
+              <span class="muted small" th:if="${m.text.isEmpty()}">Couldn't make out any words</span>
+            </div>
+          </th:block>
           <div class="typing" id="typing" aria-label="Assistant is typing"><span></span><span></span><span></span></div>
         </div>
         <form class="chat-input" data-chat-send method="post" th:action="@{/console/test/send}"
               hx-post="/console/test/send" hx-target="#typing" hx-swap="beforebegin" hx-indicator="#typing">
           <label class="sr-only" for="chat-text">Message</label>
           <input id="chat-text" name="text" type="text" autocomplete="off" maxlength="1000" placeholder="Type a message as a customer" autofocus>
+          <th:block th:if="${voiceEnabled}">
+            <span class="rec-status" data-rec-status><span class="rec-dot" aria-hidden="true"></span><span data-rec-time aria-hidden="true">0:00</span> Recording…</span>
+            <span class="sr-only" data-rec-announce aria-live="polite"></span>
+            <button class="btn btn-ghost rec-cancel" type="button" data-rec-cancel aria-label="Cancel recording">✕</button>
+            <button class="btn btn-ghost rec-btn" type="button" data-rec th:attr="data-max-seconds=${voiceMaxSeconds}" aria-label="Record a voice note" title="Record a voice note"><th:block th:insert="~{console/icons :: mic}"/></button>
+          </th:block>
           <button class="btn btn-primary" type="submit" aria-label="Send"><th:block th:insert="~{console/icons :: send}"/></button>
+        </form>
+        <!-- P4.1: the recording is posted through this form, so htmx handles CSRF, the typing dots and the reply. -->
+        <form th:if="${voiceEnabled}" class="sr-only" data-chat-send data-voice method="post" th:action="@{/console/test/voice}" enctype="multipart/form-data"
+              hx-post="/console/test/voice" hx-encoding="multipart/form-data" hx-target="#typing" hx-swap="beforebegin" hx-indicator="#typing">
+          <input type="file" name="audio" tabindex="-1" aria-hidden="true">
         </form>
       </div>
     </div>

@@ -13,4 +13,6 @@ data class WebhookProperties(
     val retryBackoff: Duration = Duration.ofSeconds(5),
     /** How long a worker owns an event or message before another worker may take it over. */
     val lease: Duration = Duration.ofMinutes(5),
+    /** Largest webhook body accepted; Meta's deliveries are a few KB. Bigger bodies get 413 before anything is stored. */
+    val maxBodyBytes: Int = 1_048_576,
 )

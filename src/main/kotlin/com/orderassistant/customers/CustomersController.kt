@@ -111,8 +111,17 @@ class CustomersController(
     fun addTag(@AuthenticationPrincipal seller: SellerPrincipal, @PathVariable customerId: UUID,
                @RequestParam tag: String, flash: RedirectAttributes): String {
         val c = inbox.customer(seller.businessId, customerId) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
-        customers.setTags(seller.businessId, customerId, CustomersView.parseTags((c.tags + tag).joinToString(",")))
-        flash.addFlashAttribute("notice", "Tag added.")
+        val merged = CustomersView.parseTags((c.tags + tag).joinToString(","))
+        when {
+            merged.size == c.tags.size -> flash.addFlashAttribute("notice", "That tag is already there.")
+            // parseTags keeps the first MAX_TAGS, so a full list would drop the new tag without saying so.
+            merged.none { it.equals(tag.trim(), ignoreCase = true) } ->
+                flash.addFlashAttribute("error", "A customer can have up to ${CustomersView.MAX_TAGS} tags. Remove one first.")
+            else -> {
+                customers.setTags(seller.businessId, customerId, merged)
+                flash.addFlashAttribute("notice", "Tag added.")
+            }
+        }
         return back(customerId)
     }
 

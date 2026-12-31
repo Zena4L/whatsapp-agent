@@ -1,6 +1,7 @@
 package com.orderassistant.insights
 
 import com.orderassistant.shop.Money
+import com.orderassistant.sql.VOICE_MODALITIES
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -120,7 +121,7 @@ object Overview {
             i.intents[k]?.let { TableRow(label, it, if (intentTotal == 0L) 0 else (it * 100.0 / intentTotal).roundToInt()) }
         }.sortedByDescending { it.count }
         val messages = i.modalities.values.sum()
-        val voice = (i.modalities["VOICE_NOTE"] ?: 0) + (i.modalities["AUDIO"] ?: 0)
+        val voice = VOICE_MODALITIES.sumOf { i.modalities[it] ?: 0 }
         val voiceNote = if (messages == 0L) null else "${(voice * 100.0 / messages).roundToInt()}% of messages were voice notes."
 
         val heatmap = SvgCharts.heatmap(WEEKDAYS, HOURS, i.busy)
@@ -146,17 +147,27 @@ object Overview {
         )
     }
 
-    fun attention(a: Attention, currency: String, now: Instant, productNames: Map<String, String> = emptyMap()): List<AttentionItem> = listOf(
+    fun attention(
+        a: Attention, currency: String, now: Instant, productNames: Map<String, String> = emptyMap(),
+        staleAfter: java.time.Duration = java.time.Duration.ofHours(2),
+    ): List<AttentionItem> = listOf(
         AttentionItem("Chats waiting for you", a.openHandoffs + a.pausedChats,
             a.latestHandoffCustomer?.let { "$it: ${a.latestHandoffReason} · ${ago(a.latestHandoffAt, now)}" },
             "/console/conversations?filter=needs", if (a.openHandoffs > 0) "urgent" else "calm"),
         AttentionItem("Confirmed, not sent yet", a.toSend, a.oldestToSendAt?.let { "Oldest confirmed ${ago(it, now)}" },
             "/console/orders?tab=confirmed", if (a.toSend > 0) "warn" else "calm"),
-        AttentionItem("Prices waiting over 2 h", a.stalePrices, if (a.stalePrices > 0) "${Money.format(a.stalePricesMinor, currency)} in carts" else null,
+        AttentionItem("Prices waiting over ${waitLabel(staleAfter)}", a.stalePrices, if (a.stalePrices > 0) "${Money.format(a.stalePricesMinor, currency)} in carts" else null,
             "/console/insights#carts", if (a.stalePrices > 0) "warn" else "calm"),
         AttentionItem("Asked for sold-out items", a.soldOutAskers, a.topSoldOut?.let { stockLabel(it, productNames) }?.let { "Most asked: $it" },
             "/console/insights#stock", if (a.soldOutAskers > 0) "warn" else "calm"),
     )
+
+    /** "2 h", "90 min", "1 day": the abandoned-cart threshold as the seller reads it. */
+    fun waitLabel(d: java.time.Duration): String = when {
+        d.toMinutes() < 60 || d.toMinutes() % 60 != 0L -> "${d.toMinutes()} min"
+        d.toHours() % 24 == 0L -> "${d.toDays()} ${plural(d.toDays(), "day")}"
+        else -> "${d.toHours()} h"
+    }
 
     /** "SNK|black|42" → "Air sneakers black, size 42" (the code when the product is gone). Names keyed by lower-case code. */
     fun stockLabel(detail: String, productNames: Map<String, String> = emptyMap()): String {

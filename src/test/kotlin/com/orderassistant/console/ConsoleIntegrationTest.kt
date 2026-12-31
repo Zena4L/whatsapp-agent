@@ -206,6 +206,43 @@ class ConsoleIntegrationTest {
     }
 
     @Test
+    fun `a stock edit applies as a change to the stock now, and a dropped option still on an order is retired`() {
+        val seller = signUp("Shop", "a@shop.test")
+        addProduct(seller, "Sneakers", "colours" to "Black, White", "stock" to "5")
+        val id = productId(seller, "Sneakers")
+        fun variant(colour: String) = jdbc.sql("SELECT id FROM variant WHERE product_id = :p AND colour = :c").param("p", id).param("c", colour).query(UUID::class.java).single()
+        val black = variant("Black")
+        val white = variant("White")
+        // Since the page loaded, 2 black pairs were delivered (stock 5 -> 3), and an order holds 2 white pairs.
+        jdbc.sql("UPDATE variant SET stock = 3 WHERE id = :v").param("v", black).update()
+        jdbc.sql("UPDATE variant SET reserved = 2 WHERE id = :v").param("v", white).update()
+        val customer = UUID.randomUUID()
+        jdbc.sql("INSERT INTO customer (id, business_id, wa_user_id) VALUES (:c, :b, 'x')").param("c", customer).param("b", seller.businessId).update()
+        val order = UUID.randomUUID()
+        jdbc.sql("INSERT INTO customer_order (id, business_id, customer_id, status, total_minor) VALUES (:o, :b, :c, 'CONFIRMED', 20000)")
+            .param("o", order).param("b", seller.businessId).param("c", customer).update()
+        jdbc.sql("INSERT INTO order_item (id, business_id, order_id, variant_id, qty, unit_price_minor) VALUES (:i, :b, :o, :v, 2, 10000)")
+            .param("i", UUID.randomUUID()).param("b", seller.businessId).param("o", order).param("v", white).update()
+
+        // The page showed 5 black; the seller lowers it to 4 and drops White.
+        mvc.perform(
+            post("/console/products").with(user(seller)).with(csrf())
+                .param("id", id.toString()).param("name", "Sneakers").param("price", "100").param("colours", "Black")
+                .param("stock", "0").param("stock_$black", "4").param("shown_$black", "5"),
+        ).andExpect(redirectedUrl("/console/catalog"))
+
+        assertEquals(2, count("SELECT stock FROM variant WHERE id = :v", "v" to black), "one fewer than now, not reset to 4")
+        assertEquals(1, count("SELECT count(*) FROM variant WHERE id = :v AND NOT active AND stock = 2", "v" to white), "kept for the order, not sold")
+
+        // Adding White back brings the same option back.
+        mvc.perform(
+            post("/console/products").with(user(seller)).with(csrf())
+                .param("id", id.toString()).param("name", "Sneakers").param("price", "100").param("colours", "Black, White").param("stock", "6"),
+        ).andExpect(redirectedUrl("/console/catalog"))
+        assertEquals(1, count("SELECT count(*) FROM variant WHERE id = :v AND active AND stock = 6", "v" to white))
+    }
+
+    @Test
     fun `CSV import adds new products and updates ones with the same name`() {
         val seller = signUp("Shop", "a@shop.test")
         addProduct(seller, "Tote bag", "stock" to "1")
@@ -440,6 +477,25 @@ class ConsoleIntegrationTest {
         mvc.perform(get("/console/overview")).andExpect(redirectedUrl("/console/login"))
     }
 
+    @Test
+    fun `logging in lands on the page the seller opened, never on the browser's own favicon request`() {
+        signUp("Ama's Closet", "ama@shop.test")
+        val session = org.springframework.mock.web.MockHttpSession()
+        // The browser fetches the icon by itself while the login page shows: it must not be remembered.
+        mvc.perform(get("/favicon.ico").session(session).header("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"))
+            .andExpect { assertTrue(it.response.status != 302, "favicon is public, not a login redirect") }
+        mvc.perform(get("/favicon.svg")).andExpect(status().isOk)
+        mvc.perform(post("/console/login").session(session).with(csrf()).param("email", "ama@shop.test").param("password", "long-enough-password"))
+            .andExpect(redirectedUrl("/console"))
+
+        // A page the seller opened while logged out is where they land.
+        val second = org.springframework.mock.web.MockHttpSession()
+        mvc.perform(get("/console/orders").session(second).accept(MediaType.TEXT_HTML)).andExpect(redirectedUrl("/console/login"))
+        mvc.perform(get("/favicon.ico").session(second).accept(MediaType.ALL))
+        mvc.perform(post("/console/login").session(second).with(csrf()).param("email", "ama@shop.test").param("password", "long-enough-password"))
+            .andExpect { assertTrue(it.response.redirectedUrl!!.contains("/console/orders"), it.response.redirectedUrl) }
+    }
+
     // --- Phase I.5: orders ---------------------------------------------------------------------------------
 
     private fun orderOf(customer: UUID): UUID =
@@ -491,6 +547,9 @@ class ConsoleIntegrationTest {
         mvc.perform(post("/console/orders/$order/payment").with(user(ama)).with(csrf()).param("amount", "200.50").param("method", "Cash").param("note", "at the shop"))
             .andExpect(redirectedUrl("/console/orders/$order"))
         assertEquals(1, count("SELECT count(*) FROM payment WHERE order_id = :o AND provider = 'MANUAL' AND amount_minor = 20050 AND raw->>'method' = 'Cash'", "o" to order))
+        mvc.perform(post("/console/orders/$order/payment").with(user(ama)).with(csrf()).param("amount", "1000000").param("method", "Cash"))
+            .andExpect(redirectedUrl("/console/orders/$order"))
+        assertEquals(1, count("SELECT count(*) FROM payment WHERE order_id = :o", "o" to order), "more than the order still owes is refused")
         assertEquals(1, count("SELECT count(*) FROM customer_order WHERE id = :o AND status = 'CONFIRMED'", "o" to order))
         mvc.perform(get("/console/orders/$order").with(user(ama))).andExpect(content().string(containsString("Part paid")))
 

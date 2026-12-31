@@ -1,6 +1,11 @@
 package com.orderassistant.customers
 
 import com.orderassistant.orders.OrderEventRow
+import com.orderassistant.sql.instant
+import com.orderassistant.sql.uuid
+import com.orderassistant.shop.CONFIRMED_STATUSES
+import com.orderassistant.sql.VOICE_MODALITIES
+import com.orderassistant.sql.likeContains
 import org.springframework.context.annotation.Profile
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.access.prepost.PreAuthorize
@@ -91,14 +96,14 @@ class CustomersRepository(private val jdbc: JdbcClient) {
             LastContact.ANY -> {}
         }
         if (!f.tag.isNullOrBlank()) sql.append(" AND :tag = ANY (c.tags)")
-        if (!f.query.isNullOrBlank()) sql.append(" AND (c.display_name ILIKE :q OR c.phone ILIKE :q OR c.wa_user_id ILIKE :q)")
+        if (!f.query.isNullOrBlank()) sql.append(" AND (c.display_name ILIKE :q ESCAPE '\\' OR c.phone ILIKE :q ESCAPE '\\' OR c.wa_user_id ILIKE :q ESCAPE '\\')")
         sql.append(" ORDER BY m.last_at DESC NULLS LAST, c.created_at DESC LIMIT :n")
 
         var spec = jdbc.sql(sql.toString()).param("b", businessId).param("confirmed", CONFIRMED).param("n", limit)
         val days = when (f.contact) { LastContact.WEEK -> 7L; LastContact.MONTH, LastContact.OLDER -> 30L; LastContact.ANY -> null }
         days?.let { spec = spec.param("since", Timestamp.from(now.minus(Duration.ofDays(it)))) }
         if (!f.tag.isNullOrBlank()) spec = spec.param("tag", f.tag)
-        if (!f.query.isNullOrBlank()) spec = spec.param("q", "%${f.query.trim()}%")
+        if (!f.query.isNullOrBlank()) spec = spec.param("q", likeContains(f.query))
         return spec.query { rs, _ ->
             CustomerRow(rs.uuid("id"), rs.getString("name"), rs.getString("phone"), rs.instant("created_at")!!, rs.instant("last_at"),
                 rs.getLong("messages"), rs.getLong("orders"), rs.getLong("spent"), rs.tags(), rs.instant("bot_paused_until"),
@@ -118,12 +123,12 @@ class CustomersRepository(private val jdbc: JdbcClient) {
     fun stats(businessId: UUID, customerId: UUID): CustomerStats = jdbc.sql(
         """
         SELECT (SELECT count(*) FROM message_log WHERE business_id = :b AND customer_id = :c) AS messages,
-               (SELECT count(*) FROM message_log WHERE business_id = :b AND customer_id = :c AND direction = 'IN' AND modality = 'AUDIO') AS voice,
+               (SELECT count(*) FROM message_log WHERE business_id = :b AND customer_id = :c AND direction = 'IN' AND modality IN (:voice)) AS voice,
                (SELECT max(sent_at) FROM message_log WHERE business_id = :b AND customer_id = :c) AS last_at,
                (SELECT min(created_at) FROM customer_order WHERE business_id = :b AND customer_id = :c AND status IN (:confirmed)) AS first_order,
                (SELECT max(created_at) FROM customer_order WHERE business_id = :b AND customer_id = :c AND status IN (:confirmed)) AS last_order
         """.trimIndent(),
-    ).param("b", businessId).param("c", customerId).param("confirmed", CONFIRMED).query { rs, _ ->
+    ).param("b", businessId).param("c", customerId).param("confirmed", CONFIRMED).param("voice", VOICE_MODALITIES).query { rs, _ ->
         CustomerStats(rs.getLong("messages"), rs.getLong("voice"), rs.instant("last_at"), rs.instant("first_order"), rs.instant("last_order"))
     }.single()
 
@@ -184,13 +189,11 @@ class CustomersRepository(private val jdbc: JdbcClient) {
         const val CAN_READ = "hasAuthority('INSIGHTS_VIEW') and @tenant.owns(#businessId)"
         const val CAN_EDIT = "hasAuthority('CUSTOMER_EDIT') and @tenant.owns(#businessId)"
         /** Orders that count as bought (the customer confirmed and nobody cancelled). */
-        val CONFIRMED = listOf("CONFIRMED", "PAID", "PART_PAID", "OUT_FOR_DELIVERY", "DELIVERED")
+        val CONFIRMED = CONFIRMED_STATUSES
         const val NOTE_MAX = 2000
     }
 }
 
-private fun ResultSet.uuid(column: String): UUID = getObject(column, UUID::class.java)
-private fun ResultSet.instant(column: String): Instant? = getTimestamp(column)?.toInstant()
 
 @Suppress("UNCHECKED_CAST")
 private fun ResultSet.tags(): List<String> = (getArray("tags")?.array as? Array<String>)?.toList() ?: emptyList()

@@ -23,7 +23,7 @@ class ProductCsvTest {
         assertEquals(5, a.stock)
         assertEquals("Bag \"XL\"", b.name)
         assertEquals(120050, b.priceMinor)
-        assertEquals(0, b.stock)
+        assertNull(b.stock, "a blank stock cell leaves the stock as it is")
         assertEquals(2, ProductCsv.parse(ProductCsv.TEMPLATE).products.size)
     }
 
@@ -48,5 +48,10 @@ class ProductCsvTest {
         assertNull(ProductCsv.parsePrice("1.234"))
         assertNull(ProductCsv.parsePrice("abc"))
         assertNull(ProductCsv.parsePrice("1.2.3"))
+        assertEquals(120000, ProductCsv.parsePrice("1,200"))
+        assertEquals(5000, ProductCsv.parsePrice("GH₵ 50"))
+        assertNull(ProductCsv.parsePrice("2 for 100"), "words around a number are not a price")
+        assertNull(ProductCsv.parsePrice("1,20"))
+        assertNull(ProductCsv.parsePrice("999999999"), "over the price ceiling")
     }
 }

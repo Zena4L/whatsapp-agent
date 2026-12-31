@@ -1,5 +1,6 @@
 package com.orderassistant.whatsapp
 
+import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpStatus
@@ -7,7 +8,6 @@ import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
-import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
@@ -26,6 +26,7 @@ class WebhookController(
     private val verifier: SignatureVerifier,
     private val events: WebhookEventRepository,
     private val mapper: ObjectMapper,
+    private val settings: WebhookProperties,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -43,9 +44,13 @@ class WebhookController(
 
     @PostMapping(consumes = [MediaType.ALL_VALUE])
     fun receive(
-        @RequestBody body: ByteArray,
+        request: HttpServletRequest,
         @RequestHeader(SignatureVerifier.HEADER, required = false) signature: String?,
     ): ResponseEntity<String> {
+        // Read at most one byte past the limit, so a huge (or endless chunked) body is never held in memory.
+        if (request.contentLengthLong > settings.maxBodyBytes) return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).build()
+        val body = request.inputStream.use { it.readNBytes(settings.maxBodyBytes + 1) }
+        if (body.size > settings.maxBodyBytes) return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).build()
         if (!verifier.isValid(body, signature)) {
             log.warn("Rejected webhook with invalid or missing signature")
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()

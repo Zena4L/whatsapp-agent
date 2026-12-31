@@ -1,6 +1,10 @@
 package com.orderassistant.orders
 
 import com.orderassistant.agent.ReplyComposer
+import java.util.Locale
+import java.time.format.DateTimeFormatter
+import com.orderassistant.shop.PaymentResult
+import com.orderassistant.insights.Overview
 import com.orderassistant.console.ConsolePage
 import com.orderassistant.console.MoneyView
 import com.orderassistant.console.SellerPrincipal
@@ -81,11 +85,11 @@ class OrdersController(
         model.addAttribute("active", "orders")
         model.addAttribute("o", d)
         model.addAttribute("ref", OrdersView.ref(d.id))
-        model.addAttribute("statusLabel", com.orderassistant.insights.Overview.statusLabel(d.status))
+        model.addAttribute("statusLabel", Overview.statusLabel(d.status))
         model.addAttribute("view", service.view(shop, orderId))
         model.addAttribute("money", money)
         model.addAttribute("currency", currency(shop))
-        model.addAttribute("placed", java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.UK).format(d.createdAt.atZone(zone)))
+        model.addAttribute("placed", PLACED.format(d.createdAt.atZone(zone)))
         model.addAttribute("payment", pay)
         model.addAttribute("paymentTone", tone)
         model.addAttribute("left", money.format(maxOf(d.totalMinor - d.paidMinor, 0)))
@@ -103,17 +107,23 @@ class OrdersController(
     @PostMapping("/{orderId}/out")
     fun out(@AuthenticationPrincipal seller: SellerPrincipal, @PathVariable orderId: UUID,
             @RequestParam(required = false) notify: Boolean?, flash: RedirectAttributes): String =
-        change(seller, orderId, service.advance(seller.businessId, orderId, OrderStatus.OUT_FOR_DELIVERY, seller.userId), notify, null, "Marked out for delivery.", flash)
+        change(seller, orderId, notify, null, "Marked out for delivery.", flash) {
+            service.advance(seller.businessId, orderId, OrderStatus.OUT_FOR_DELIVERY, seller.userId)
+        }
 
     @PostMapping("/{orderId}/delivered")
     fun delivered(@AuthenticationPrincipal seller: SellerPrincipal, @PathVariable orderId: UUID,
                   @RequestParam(required = false) notify: Boolean?, flash: RedirectAttributes): String =
-        change(seller, orderId, service.advance(seller.businessId, orderId, OrderStatus.DELIVERED, seller.userId), notify, null, "Marked delivered. The stock is taken off your shelf.", flash)
+        change(seller, orderId, notify, null, "Marked delivered. The stock is taken off your shelf.", flash) {
+            service.advance(seller.businessId, orderId, OrderStatus.DELIVERED, seller.userId)
+        }
 
     @PostMapping("/{orderId}/cancel")
     fun cancel(@AuthenticationPrincipal seller: SellerPrincipal, @PathVariable orderId: UUID,
                @RequestParam(required = false) reason: String?, @RequestParam(required = false) notify: Boolean?, flash: RedirectAttributes): String =
-        change(seller, orderId, service.cancelBySeller(seller.businessId, orderId, reason, seller.userId), notify, reason, "Order cancelled. Any reserved stock is back on sale.", flash)
+        change(seller, orderId, notify, reason, "Order cancelled. Any reserved stock is back on sale.", flash) {
+            service.cancelBySeller(seller.businessId, orderId, reason, seller.userId)
+        }
 
     @PostMapping("/{orderId}/payment")
     fun payment(
@@ -126,38 +136,46 @@ class OrdersController(
         flash: RedirectAttributes,
     ): String {
         val shop = seller.businessId
-        val d = orders.detail(shop, orderId) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
+        val d = visible(shop, orderId)
         val minor = OrdersView.parseAmount(amount)
         if (minor == null) {
             flash.addFlashAttribute("error", "Enter the amount you received, like 450 or 450.50.")
             return back(orderId)
         }
-        if (d.status == "CANCELLED" || d.status == "PENDING_CONFIRMATION") {
-            flash.addFlashAttribute("error", "Payments can only be recorded for confirmed orders.")
-            return back(orderId)
+        val money = MoneyView(currency(shop))
+        // The status and the amount still owed are checked by the service under the order's row lock.
+        when (val r = service.recordManualPayment(shop, orderId, minor, method.takeIf { it in OrdersView.METHODS } ?: "Other",
+            note?.trim()?.ifEmpty { null }, seller.userId)) {
+            PaymentResult.NotFound -> throw ResponseStatusException(HttpStatus.NOT_FOUND)
+            is PaymentResult.NotAllowed -> flash.addFlashAttribute("error", "Payments can only be recorded for confirmed orders.")
+            is PaymentResult.TooMuch -> flash.addFlashAttribute("error",
+                if (r.owedMinor == 0L) "This order is already fully paid." else "That's more than the ${money.format(r.owedMinor)} still owed. Check the amount.")
+            PaymentResult.Recorded -> {
+                var notice = "Payment of ${money.format(minor)} recorded."
+                if (notify == true) {
+                    val view = service.view(shop, orderId) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
+                    notice += told(seller, d.customerId, orderId, composer(shop).paymentReceived(view, minor, d.paidMinor + minor).content)
+                }
+                flash.addFlashAttribute("notice", notice)
+            }
         }
-        service.recordManualPayment(shop, orderId, minor, method.takeIf { it in OrdersView.METHODS } ?: "Other", note?.trim()?.ifEmpty { null }, seller.userId)
-        var notice = "Payment of ${MoneyView(currency(shop)).format(minor)} recorded."
-        if (notify == true) {
-            val view = service.view(shop, orderId)!!
-            notice += told(seller, d.customerId, orderId, composer(shop).paymentReceived(view, minor, d.paidMinor + minor).content)
-        }
-        flash.addFlashAttribute("notice", notice)
         return back(orderId)
     }
 
     // ---- helpers ----
 
-    private fun change(seller: SellerPrincipal, orderId: UUID, result: StatusChange, notify: Boolean?, reason: String?, done: String, flash: RedirectAttributes): String {
-        when (result) {
+    /** The order as the seller sees it; test-chat orders and other shops' orders are not found. */
+    private fun visible(shop: UUID, orderId: UUID) = orders.detail(shop, orderId) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
+
+    private fun change(seller: SellerPrincipal, orderId: UUID, notify: Boolean?, reason: String?, done: String, flash: RedirectAttributes,
+                       action: () -> StatusChange): String {
+        val d = visible(seller.businessId, orderId)
+        when (val result = action()) {
             StatusChange.NotFound -> throw ResponseStatusException(HttpStatus.NOT_FOUND)
-            is StatusChange.NotAllowed -> flash.addFlashAttribute("error", "This order is ${com.orderassistant.insights.Overview.statusLabel(result.current.name).lowercase()}, so that can't be done.")
+            is StatusChange.NotAllowed -> flash.addFlashAttribute("error", "This order is ${Overview.statusLabel(result.current.name).lowercase()}, so that can't be done.")
             is StatusChange.Done -> {
                 var notice = done
-                if (notify == true) {
-                    val customerId = orders.detail(seller.businessId, orderId)!!.customerId
-                    notice += told(seller, customerId, orderId, composer(seller.businessId).sellerUpdate(result.order, reason).content)
-                }
+                if (notify == true) notice += told(seller, d.customerId, orderId, composer(seller.businessId).sellerUpdate(result.order, reason).content)
                 flash.addFlashAttribute("notice", notice)
             }
         }
@@ -181,4 +199,8 @@ class OrdersController(
     private fun currency(shop: UUID) = businesses.findById(shop)?.currency ?: "GHS"
 
     private fun back(orderId: UUID) = "redirect:/console/orders/$orderId"
+
+    private companion object {
+        val PLACED: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.UK)
+    }
 }

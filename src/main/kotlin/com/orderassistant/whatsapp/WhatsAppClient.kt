@@ -31,6 +31,12 @@ class WhatsAppApiException(
  */
 class WhatsAppDeliveryUnknownException(message: String, cause: Throwable) : RuntimeException(message, cause)
 
+/** WhatsApp's largest audio file; the default cap for [WhatsAppClient.downloadMedia]. */
+const val MAX_MEDIA_BYTES: Long = 16L * 1024 * 1024
+
+/** The media is bigger than the caller will take; nothing more than the limit was read. Not worth retrying. */
+class MediaTooLargeException(val limit: Long) : RuntimeException("Media is larger than $limit bytes")
+
 /**
  * P2.5: WhatsApp Cloud API client: send text, buttons, lists, templates and audio; upload/download media;
  * mark as read with typing indicator. Retries 429/5xx/network errors with exponential backoff.
@@ -131,11 +137,20 @@ class WhatsAppClient(
     }
 
     /** Downloads media by id: first resolves the short-lived URL, then fetches it with the token. */
-    fun downloadMedia(mediaId: String): DownloadedMedia {
+    /**
+     * Downloads media, reading at most [maxBytes] (WhatsApp's own limit for audio is 16 MB). Throws
+     * [MediaTooLargeException] past the limit, and logs a file whose SHA-256 differs from the one Meta reported.
+     */
+    fun downloadMedia(mediaId: String, phoneNumberId: String? = null, maxBytes: Long = MAX_MEDIA_BYTES): DownloadedMedia {
         val meta = mapper.readValue<MediaUrlResponse>(
-            execute { authorized(HttpRequest.newBuilder(url(mediaId))).GET().build() }.body(),
+            execute { authorized(HttpRequest.newBuilder(url(mediaId)), phoneNumberId).GET().build() }.body(),
         )
-        val bytes = executeBytes { authorized(HttpRequest.newBuilder(URI.create(meta.url))).GET().build() }
+        if (meta.fileSize != null && meta.fileSize > maxBytes) throw MediaTooLargeException(maxBytes)
+        val bytes = executeBytes(maxBytes) { authorized(HttpRequest.newBuilder(URI.create(meta.url)), phoneNumberId).GET().build() }
+        if (!meta.sha256.isNullOrBlank() && !sha256Matches(bytes, meta.sha256)) {
+            // Logged, not refused: Meta documents the field only loosely (hex or base64), and refusing would retry for nothing.
+            log.warn("Media {} does not match the SHA-256 Meta reported", mediaId)
+        }
         return DownloadedMedia(bytes, meta.mimeType, meta.sha256)
     }
 
@@ -173,11 +188,21 @@ class WhatsAppClient(
     private fun execute(idempotent: Boolean = true, request: () -> HttpRequest): HttpResponse<String> =
         withRetry(idempotent) { http.send(request(), HttpResponse.BodyHandlers.ofString()).also { check(it.statusCode(), it.body()) } }
 
-    private fun executeBytes(request: () -> HttpRequest): ByteArray =
+    private fun sha256Matches(bytes: ByteArray, expected: String): Boolean {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return expected.equals(hex, ignoreCase = true) || expected == java.util.Base64.getEncoder().encodeToString(digest)
+    }
+
+    private fun executeBytes(maxBytes: Long, request: () -> HttpRequest): ByteArray =
         withRetry {
-            val r = http.send(request(), HttpResponse.BodyHandlers.ofByteArray())
-            check(r.statusCode(), String(r.body().take(500).toByteArray()))
-            r.body()
+            val r = http.send(request(), HttpResponse.BodyHandlers.ofInputStream())
+            r.body().use { input ->
+                val bytes = input.readNBytes((maxBytes + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                check(r.statusCode(), String(bytes.take(500).toByteArray()))
+                if (bytes.size > maxBytes) throw MediaTooLargeException(maxBytes)
+                bytes
+            }
         }
 
     private fun <T> withRetry(idempotent: Boolean = true, call: () -> T): T {
@@ -226,6 +251,7 @@ internal data class MediaUrlResponse(
     val url: String = "",
     @param:com.fasterxml.jackson.annotation.JsonProperty("mime_type") val mimeType: String? = null,
     val sha256: String? = null,
+    @param:com.fasterxml.jackson.annotation.JsonProperty("file_size") val fileSize: Long? = null,
 )
 internal data class GraphError(
     val message: String? = null,

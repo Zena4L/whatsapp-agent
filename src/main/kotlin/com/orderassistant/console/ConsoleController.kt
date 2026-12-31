@@ -1,6 +1,8 @@
 package com.orderassistant.console
 
 import com.orderassistant.agent.ReplyComposer
+import com.orderassistant.listening.VoiceProblem
+import com.orderassistant.listening.VoiceNotes
 import com.orderassistant.delivery.DeliveryCoverage
 import com.orderassistant.delivery.DeliveryRules
 import com.orderassistant.domain.Business
@@ -48,6 +50,7 @@ class ConsoleController(
     private val testChat: TestChatService,
     private val props: ConsoleProperties,
     private val shell: ConsoleShell,
+    private val voice: VoiceNotes,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -193,7 +196,8 @@ class ConsoleController(
                 val variantStock = params.filterKeys { it.startsWith("stock_") }.mapNotNull { (k, v) ->
                     val vid = runCatching { UUID.fromString(k.removePrefix("stock_")) }.getOrNull()
                     val n = v.trim().toIntOrNull()?.takeIf { it >= 0 }
-                    if (vid != null && n != null) vid to n else null
+                    val shown = params["shown_${k.removePrefix("stock_")}"]?.trim()?.toIntOrNull()
+                    if (vid != null && n != null) vid to StockEdit(shown, n) else null
                 }.toMap()
                 try {
                     admin.saveProduct(
@@ -231,7 +235,8 @@ class ConsoleController(
         for (p in result.products) {
             admin.saveProduct(
                 seller.businessId,
-                ProductInput(admin.productIdByName(seller.businessId, p.name), p.name, p.priceMinor, p.aliases, p.colours, p.sizes, p.stock),
+                ProductInput(admin.productIdByName(seller.businessId, p.name), p.name, p.priceMinor, p.aliases, p.colours, p.sizes,
+                    stock = p.stock ?: 0, existingStock = p.stock),
             )
         }
         flash.addFlashAttribute("notice", "Imported ${result.products.size} product${if (result.products.size == 1) "" else "s"}.")
@@ -291,6 +296,8 @@ class ConsoleController(
     fun test(@AuthenticationPrincipal seller: SellerPrincipal, model: Model): String {
         model.addAttribute("active", "test")
         model.addAttribute("history", testChat.history(seller.businessId, seller.userId))
+        model.addAttribute("voiceEnabled", voice.enabled)
+        model.addAttribute("voiceMaxSeconds", voice.maxSeconds)
         return "console/test"
     }
 
@@ -303,20 +310,47 @@ class ConsoleController(
     ): String {
         val said = text.trim().take(1000)
         if (said.isEmpty()) return if (htmx != null) "console/fragments :: empty" else "redirect:/console/test"
+        model.addAttribute("said", said)
+        return turn(seller, model, htmx) { testChat.send(it, seller.userId, said, replyId?.takeIf { id -> id.isNotBlank() }) }
+    }
+
+    /** htmx: a voice note recorded in the test chat (P4.1). Same reply fragment as a typed turn. */
+    @PostMapping("/test/voice")
+    fun testVoice(
+        @AuthenticationPrincipal seller: SellerPrincipal, model: Model,
+        @RequestParam audio: MultipartFile,
+        @RequestHeader(name = "HX-Request", required = false) htmx: String?,
+    ): String {
+        if (audio.isEmpty) return if (htmx != null) "console/fragments :: empty" else "redirect:/console/test"
+        model.addAttribute("voice", true)
+        return turn(seller, model, htmx) { testChat.sendVoice(it, seller.userId, audio.bytes, audio.contentType) }.also {
+            val heard = (model.getAttribute("result") as TestTurnResult).heard
+            model.addAttribute("heard", heard?.transcript)
+            model.addAttribute("heardIn", heard?.takeIf { h -> h.listenMs > 0 }?.let { h -> "%.1f s".format(h.listenMs / 1000.0) })
+            model.addAttribute("heardProblem", when (heard?.problem) {
+                VoiceProblem.OFF -> "Voice notes are turned off (VOICE_ENABLED)"
+                VoiceProblem.TOO_LONG -> "Too long to listen to"
+                VoiceProblem.NO_SPEECH -> "Couldn't make out any words"
+                null -> if (heard == null) "Couldn't make out any words" else null
+            })
+        }
+    }
+
+    /** Runs a test-chat turn and fills the reply fragment's model; a failed turn shows "couldn't answer". */
+    private fun turn(seller: SellerPrincipal, model: Model, htmx: String?, run: (Business) -> TestTurnResult): String {
         val business = business(seller)
         val result = try {
-            testChat.send(business, seller.userId, said, replyId?.takeIf { it.isNotBlank() })
+            run(business)
         } catch (e: Exception) {
             log.error("Test chat turn failed for business {}", business.id, e)
-            model.addAttribute("failed", true)
-            TestTurnResult(emptyList(), false)
+            null
         }
+        model.addAttribute("result", result ?: TestTurnResult(emptyList(), false))
         if (htmx == null) return "redirect:/console/test"
-        if (!model.containsAttribute("failed")) model.addAttribute("failed", false)
+        model.addAttribute("failed", result == null)
         model.addAttribute("active", "test")
-        model.addAttribute("said", said)
-        model.addAttribute("replies", result.replies)
-        model.addAttribute("testOrderConfirmed", result.testOrderConfirmed)
+        model.addAttribute("replies", result?.replies ?: emptyList<CapturedReply>())
+        model.addAttribute("testOrderConfirmed", result?.testOrderConfirmed == true)
         model.addAttribute("status", shell.status(seller.businessId))
         return "console/fragments :: turn"
     }

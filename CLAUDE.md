@@ -38,7 +38,7 @@ python3 scripts/dev-chat.py              # chat as a customer from the terminal 
 python3 scripts/seed-insights-demo.py --email you@shop.test   # LOCAL only: 30 days of fake chats/orders for the shop pages (--clear removes them)
 ```
 
-Spring Boot does not read `.env` itself: `scripts/run-app.sh` sources it, or export the variables. The app needs `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` to accept webhooks (it warns at startup if they're missing). `WHATSAPP_ECHO_ENABLED=true` turns on the Gate 2 echo reply; `AGENT_ENABLED=true` replies with the Embabel agent instead (Phase 3), and `DEV_SEED_CATALOG=eval/catalog.json` fills the dev shop with sample products. `SUMMARY_ENABLED=true` turns on the sellers' daily WhatsApp summary; keep it false until Meta approves the template (docs/META_SETUP.md section 5).
+Spring Boot does not read `.env` itself: `scripts/run-app.sh` sources it, or export the variables. The app needs `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` to accept webhooks (it warns at startup if they're missing). `WHATSAPP_ECHO_ENABLED=true` turns on the Gate 2 echo reply; `AGENT_ENABLED=true` replies with the Embabel agent instead (Phase 3), and `DEV_SEED_CATALOG=eval/catalog.json` fills the dev shop with sample products. Voice notes (WhatsApp and the console test chat's record button) are listened to by `listening/VoiceNotes` with `LISTENER_MODEL`; `VOICE_ENABLED=false` turns that off. `SUMMARY_ENABLED=true` turns on the sellers' daily WhatsApp summary; keep it false until Meta approves the template (docs/META_SETUP.md section 5).
 
 Code that needs the database must be `@Profile("!eval")`: the eval profile runs without a database.
 

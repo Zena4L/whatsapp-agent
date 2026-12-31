@@ -33,16 +33,19 @@ class SecurityConfig {
     fun securityFilterChain(http: HttpSecurity, contexts: SecurityContextRepository): SecurityFilterChain {
         // Load the CSRF token on every request (not deferred): pages render it into forms and the htmx header.
         val csrfHandler = XorCsrfTokenRequestAttributeHandler().apply { setCsrfRequestAttributeName(null) }
-        // htmx polls (Overview attention, open chats) must not become the page shown after logging in, and a poll
-        // after the session ended should send the whole page to the login screen, not swap the login form into a card.
+        // Only a page the seller opened is remembered as where to land after logging in. Not htmx polls (Overview
+        // attention, open chats), and not what the browser fetches on its own: a /favicon.ico request saved here
+        // sent sellers to "/favicon.ico?continue" after login. A poll after the session ended sends the whole page
+        // to the login screen instead of swapping the login form into a card.
         val htmx = RequestMatcher { it.getHeader("HX-Request") == "true" }
+        val pageVisit = RequestMatcher { it.getHeader("Accept")?.contains("text/html") == true }
         val savedRequests = HttpSessionRequestCache().apply {
-            setRequestMatcher(AndRequestMatcher(RequestMatcher { it.method == "GET" }, NegatedRequestMatcher(htmx)))
+            setRequestMatcher(AndRequestMatcher(RequestMatcher { it.method == "GET" }, pageVisit, NegatedRequestMatcher(htmx)))
         }
         http
             .authorizeHttpRequests {
                 it.requestMatchers("/webhooks/**").permitAll()
-                it.requestMatchers("/", "/console/login", "/console/signup", "/console/assets/**", "/webjars/**", "/error").permitAll()
+                it.requestMatchers("/", "/console/login", "/console/signup", "/console/assets/**", "/webjars/**", "/error", "/favicon.svg", "/favicon.ico").permitAll()
                 it.requestMatchers("/console/**").hasRole("SELLER")
                 it.anyRequest().denyAll()
             }
@@ -67,6 +70,6 @@ class SecurityConfig {
 
     private companion object {
         /** Our own CSS and scripts only; htmx needs no inline eval. */
-        const val CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'"
+        const val CSP = "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'"
     }
 }

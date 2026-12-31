@@ -83,4 +83,11 @@ class OverviewTest {
         assertEquals("4 min", Overview.seconds(250.0))
         assertEquals("−50%", Overview.change(1, 2))
     }
+
+    @Test
+    fun `the abandoned-cart wait reads naturally`() {
+        org.junit.jupiter.api.Assertions.assertEquals("2 h", Overview.waitLabel(java.time.Duration.ofHours(2)))
+        org.junit.jupiter.api.Assertions.assertEquals("90 min", Overview.waitLabel(java.time.Duration.ofMinutes(90)))
+        org.junit.jupiter.api.Assertions.assertEquals("1 day", Overview.waitLabel(java.time.Duration.ofHours(24)))
+    }
 }

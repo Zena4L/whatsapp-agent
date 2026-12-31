@@ -1,12 +1,17 @@
 package com.orderassistant.console
 
 import com.orderassistant.agent.AgentRunner
+import com.orderassistant.sql.isVoice
+import com.orderassistant.sql.VOICE_MODALITIES
 import com.orderassistant.domain.Business
 import com.orderassistant.domain.Customer
+import com.orderassistant.listening.Heard
+import com.orderassistant.listening.VoiceNotes
 import com.orderassistant.messaging.CustomerRepository
 import com.orderassistant.messaging.InboundContext
 import com.orderassistant.messaging.MessageLogRepository
 import com.orderassistant.shop.OrderService
+import com.orderassistant.shop.ShopRepository
 import com.orderassistant.whatsapp.ListSection
 import com.orderassistant.whatsapp.MessageSender
 import com.orderassistant.whatsapp.Modality
@@ -24,10 +29,11 @@ import java.util.UUID
 /** A reply the agent would have sent on WhatsApp, kept for the console instead. */
 data class CapturedReply(val text: String, val buttons: List<ReplyButton> = emptyList(), val listLabel: String? = null, val sections: List<ListSection> = emptyList())
 
-/** One line of the test chat as stored in message_log. */
-data class ChatLine(val fromCustomer: Boolean, val text: String, val at: Instant)
+/** One line of the test chat as stored in message_log. [voice]: a voice note, [text] being what was heard. */
+data class ChatLine(val fromCustomer: Boolean, val text: String, val at: Instant, val voice: Boolean = false)
 
-data class TestTurnResult(val replies: List<CapturedReply>, val testOrderConfirmed: Boolean)
+/** [heard] is set for a voice note: the transcript (null if nothing usable) and how long listening took. */
+data class TestTurnResult(val replies: List<CapturedReply>, val testOrderConfirmed: Boolean, val heard: Heard? = null)
 
 /** [MessageSender] for the test chat: nothing goes to WhatsApp. */
 class CaptureSender : MessageSender {
@@ -58,19 +64,24 @@ class TestChatService(
     private val admin: ShopAdminRepository,
     private val agentRunner: ObjectProvider<AgentRunner>,
     private val jdbc: JdbcClient,
+    private val voice: VoiceNotes,
+    private val shops: ShopRepository,
 ) {
     @Transactional(readOnly = true)
     fun history(businessId: UUID, sellerId: UUID, limit: Int = 40): List<ChatLine> =
         jdbc.sql(
             """
             SELECT * FROM (
-                SELECT m.direction, m.text, m.sent_at FROM message_log m JOIN customer c ON c.id = m.customer_id
-                WHERE m.business_id = :b AND c.wa_user_id = :u AND m.text IS NOT NULL
+                SELECT m.direction, m.modality, coalesce(m.text, '') AS text, m.sent_at FROM message_log m JOIN customer c ON c.id = m.customer_id
+                WHERE m.business_id = :b AND c.wa_user_id = :u AND (m.text IS NOT NULL OR m.modality IN (:voice))
                 ORDER BY m.sent_at DESC, m.direction DESC LIMIT :n
             ) t ORDER BY sent_at, direction
             """.trimIndent(),
-        ).param("b", businessId).param("u", waUserId(sellerId)).param("n", limit)
-            .query { rs, _ -> ChatLine(rs.getString("direction") == "IN", rs.getString("text"), rs.getTimestamp("sent_at").toInstant()) }
+        ).param("b", businessId).param("u", waUserId(sellerId)).param("n", limit).param("voice", VOICE_MODALITIES)
+            .query { rs, _ ->
+                ChatLine(rs.getString("direction") == "IN", rs.getString("text"), rs.getTimestamp("sent_at").toInstant(),
+                    voice = isVoice(rs.getString("modality")))
+            }
             .list()
 
     /** Runs one customer turn: [text] typed, or a button / list row tapped ([replyId] with its [text] title). */
@@ -79,22 +90,50 @@ class TestChatService(
         val waMessageId = "console-in:${UUID.randomUUID()}"
         val modality = if (replyId != null) Modality.BUTTON_REPLY else Modality.TEXT
         val logged = messages.recordInbound(business.id, customer.id, waMessageId, modality.name, text, null, null)
-        val message = NormalizedMessage(
+        return run(business, customer, logged.id, message(business, customer, waMessageId, modality, text, replyId))
+    }
+
+    /**
+     * P4.1: a voice note recorded in the browser. It is listened to here (the same listener and vocabulary hint
+     * as a WhatsApp voice note), then the turn runs on the transcript. Nothing usable heard: the agent gives the
+     * reply a customer would get. The listener being down is thrown, so the page says the assistant couldn't answer.
+     */
+    fun sendVoice(business: Business, sellerId: UUID, audio: ByteArray, mimeType: String?): TestTurnResult {
+        val customer = testCustomer(business.id, sellerId)
+        val waMessageId = "console-in:${UUID.randomUUID()}"
+        val logged = messages.recordInbound(business.id, customer.id, waMessageId, Modality.VOICE_NOTE.name, null, null, null)
+        val hint = TenantContext.asAgent(business.id) { VoiceNotes.hint(shops.load(business)) }
+        val heard = try {
+            voice.hear(business.id, logged.id, "console:${UUID.randomUUID()}", mimeType, audio, hint)
+        } catch (e: Exception) {
+            messages.markHandled(logged.id)
+            throw e
+        }
+        val message = message(business, customer, waMessageId, Modality.VOICE_NOTE, heard.transcript, null).copy(mimeType = mimeType)
+        return run(business, customer, logged.id, message, heard).copy(heard = heard)
+    }
+
+    private fun message(business: Business, customer: Customer, waMessageId: String, modality: Modality, text: String?, replyId: String?) =
+        NormalizedMessage(
             businessPhoneNumberId = business.whatsappPhoneNumberId ?: "console", waMessageId = waMessageId,
             customerUserId = customer.waUserId, customerPhone = null, customerName = customer.displayName,
             timestamp = Instant.now(), modality = modality, text = text, replyId = replyId, rawType = "console",
         )
+
+    private fun run(business: Business, customer: Customer, loggedId: UUID, message: NormalizedMessage, heard: Heard? = null): TestTurnResult {
         val sender = CaptureSender()
+        var confirmed = false
         try {
             // The turn runs as the shop's agent, with an agent's permissions only, like a real WhatsApp turn.
             TenantContext.asAgent(business.id) {
-                agentRunner.getObject().runTurn(message, InboundContext(business, customer, logged.id), sender)
+                agentRunner.getObject().runTurn(message, InboundContext(business, customer, loggedId), sender, heard)
             }
         } finally {
-            messages.markHandled(logged.id)
+            messages.markHandled(loggedId)
+            // Even when the turn failed after confirming: a hidden test order must never keep real stock reserved.
+            confirmed = orders.cancelConfirmedAndRelease(business.id, customer.id) > 0
+            if (confirmed) admin.markTestOrderConfirmed(business.id)
         }
-        val confirmed = orders.cancelConfirmedAndRelease(business.id, customer.id) > 0
-        if (confirmed) admin.markTestOrderConfirmed(business.id)
         return TestTurnResult(sender.captured, confirmed)
     }
 

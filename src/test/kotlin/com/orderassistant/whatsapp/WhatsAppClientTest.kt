@@ -111,6 +111,21 @@ class WhatsAppClientTest {
     }
 
     @Test
+    fun `media larger than the cap is refused, from Meta's file size or while reading`() {
+        graph.enqueue("/BIG1", FakeGraphApi.Response(200, """{"url":"${graph.baseUrl}/files/big1","file_size":5000}"""))
+        assertThrows<MediaTooLargeException> { client.downloadMedia("BIG1", maxBytes = 1000) }
+        assertFalse(graph.requests.any { it.path.endsWith("/files/big1") }, "the file itself is never fetched")
+
+        graph.enqueue("/BIG2", FakeGraphApi.Response(200, """{"url":"${graph.baseUrl}/files/big2"}"""))
+        graph.enqueue("/files/big2", FakeGraphApi.Response(200, "x".repeat(1001), "audio/ogg"))
+        assertThrows<MediaTooLargeException> { client.downloadMedia("BIG2", maxBytes = 1000) }
+
+        graph.enqueue("/OK", FakeGraphApi.Response(200, """{"url":"${graph.baseUrl}/files/ok"}"""))
+        graph.enqueue("/files/ok", FakeGraphApi.Response(200, "x".repeat(1000), "audio/ogg"))
+        assertEquals(1000, client.downloadMedia("OK", maxBytes = 1000).bytes.size)
+    }
+
+    @Test
     fun `missing config fails clearly`() {
         val e = assertThrows<IllegalStateException> { WhatsAppClient(WhatsAppProperties(accessToken = "t")).sendText("P", "1", "x") }
         assertTrue(e.message!!.contains("graph-api-version"))

@@ -172,6 +172,19 @@ class ReplyComposer(private val shop: ShopContext) {
         "Sorry, I can only help with ${shop.business.name}: orders, prices, stock and delivery. What would you like to order?",
     )
 
+    /** P4.1: a voice note with no words we could make out (silence, noise). */
+    fun voiceUnclear(): TextReply = TextReply(
+        "Sorry, I couldn't make out that voice note. Could you send it again, or type your order?",
+    )
+
+    /** P4.1: a voice note longer than we listen to (app.voice.max-bytes). */
+    fun voiceTooLong(): TextReply = TextReply(
+        "Sorry, that voice note is too long for me. Could you send a shorter one, or type your order?",
+    )
+
+    /** P4.1: listening is turned off for now (app.voice.enabled). */
+    fun voiceOff(): TextReply = TextReply("Sorry, I can't listen to voice notes right now. Please type your order and I'll help right away.")
+
     fun handOff(): TextReply = TextReply("I've passed your message to ${shop.business.name}. They will reply to you here soon.")
 
     /** Deterministic product facts, used when the LLM's answer fails the output guardrail. */
