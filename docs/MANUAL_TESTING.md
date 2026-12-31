@@ -99,6 +99,40 @@ With the app started by `./scripts/dev-chat-app.sh` (it turns on the manual conn
 
 Shops that are not live get no agent replies (the global `AGENT_ENABLED` must be on too).
 
+## Shop pages (Phase I)
+
+Once a shop is live, the console opens on **Overview** and the left menu gains Overview, Conversations, Orders,
+Customers and Insights. To see them full, give your shop 30 days of made-up data (local database only):
+
+```bash
+python3 scripts/seed-insights-demo.py --email you@shop.test
+```
+
+`--clear` removes it again. Names are invented and numbers are `2332000xxxxx`. What to check:
+
+1. **Overview**: switch Today / 7 days / 30 days; the tiles compare with the period before. "Needs your attention"
+   refreshes every 30 s. "Today's summary" is the text the daily WhatsApp summary sends.
+2. **Conversations**: under each customer message, what the bot understood. **Take over**, then send a message from
+   `dev-chat.py`: the bot stays quiet (the app log says "Bot paused"). Reply from the console: it arrives in dev-chat.
+   **Hand back to bot** and the bot answers the next message. Outside 24 hours of the customer's last message the reply
+   box is closed (a WhatsApp rule).
+3. **Orders**: tabs by status, filters, and an order page with its history. Mark out for delivery, delivered (stock
+   leaves the shelf), cancel with a reason (reserved stock comes back), record a cash or MoMo payment (Part paid / Paid).
+   "Tell the customer" sends a short note written by the app, inside the 24-hour window only.
+4. **Customers**: filters (ordered, asked only, repeat, tag, last contact); a customer page with stats, one history of
+   messages, order steps and hand-offs, tags (suggested from ones you've used) and private notes.
+5. **Insights**: prices waiting for a yes, with **Follow up** (the price again with Yes / Change buttons), sold-out
+   demand with a rough missed amount, things asked for that you don't sell, places you don't deliver to, and why the bot
+   handed over.
+6. **Downloads**: Orders, Customers and Insights each have a CSV button. Open the files in Excel or Google Sheets.
+7. **Daily summary**: Shop profile → Daily summary on WhatsApp. It is only sent when `SUMMARY_ENABLED=true`, after
+   Meta approves the template (docs/META_SETUP.md section 5).
+
+To try the live chat parts against a shop you made in the console, connect it by hand with a made-up phone number id
+(see above) and point dev-chat at it: `python3 scripts/dev-chat.py --phone-number-id <that id>`. If something already
+uses port 8081, start the dev app with `SERVER_PORT=8083 DEV_CHAT_GRAPH_PORT=8098 ./scripts/dev-chat-app.sh` and run
+`python3 scripts/dev-chat.py --app http://localhost:8083 --graph-port 8098 ...`.
+
 ## Automated checks
 
 ```bash

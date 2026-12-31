@@ -7,6 +7,12 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.crypto.factory.PasswordEncoderFactories
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.savedrequest.HttpSessionRequestCache
+import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint
+import org.springframework.security.web.util.matcher.AndRequestMatcher
+import org.springframework.security.web.util.matcher.AnyRequestMatcher
+import org.springframework.security.web.util.matcher.NegatedRequestMatcher
+import org.springframework.security.web.util.matcher.RequestMatcher
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository
 import org.springframework.security.web.context.SecurityContextRepository
 import org.springframework.security.web.csrf.XorCsrfTokenRequestAttributeHandler
@@ -27,6 +33,12 @@ class SecurityConfig {
     fun securityFilterChain(http: HttpSecurity, contexts: SecurityContextRepository): SecurityFilterChain {
         // Load the CSRF token on every request (not deferred): pages render it into forms and the htmx header.
         val csrfHandler = XorCsrfTokenRequestAttributeHandler().apply { setCsrfRequestAttributeName(null) }
+        // htmx polls (Overview attention, open chats) must not become the page shown after logging in, and a poll
+        // after the session ended should send the whole page to the login screen, not swap the login form into a card.
+        val htmx = RequestMatcher { it.getHeader("HX-Request") == "true" }
+        val savedRequests = HttpSessionRequestCache().apply {
+            setRequestMatcher(AndRequestMatcher(RequestMatcher { it.method == "GET" }, NegatedRequestMatcher(htmx)))
+        }
         http
             .authorizeHttpRequests {
                 it.requestMatchers("/webhooks/**").permitAll()
@@ -36,6 +48,14 @@ class SecurityConfig {
             }
             .csrf { it.ignoringRequestMatchers("/webhooks/**").csrfTokenRequestHandler(csrfHandler) }
             .securityContext { it.securityContextRepository(contexts) }
+            .requestCache { it.requestCache(savedRequests) }
+            .exceptionHandling {
+                it.defaultAuthenticationEntryPointFor({ req, res, _ ->
+                    res.setHeader("HX-Redirect", req.contextPath + "/console/login")
+                    res.status = 401
+                }, htmx)
+                it.defaultAuthenticationEntryPointFor(LoginUrlAuthenticationEntryPoint("/console/login"), AnyRequestMatcher.INSTANCE)
+            }
             .formLogin {
                 it.loginPage("/console/login").loginProcessingUrl("/console/login")
                     .usernameParameter("email").defaultSuccessUrl("/console", false).permitAll()

@@ -91,7 +91,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
             "UPDATE business SET agent_enabled = TRUE, test_order_confirmed_at = NULL, delivery_coverage = 'NATIONWIDE', station_fee_minor = 0",
         ).update()
         jdbc.sql(
-            "TRUNCATE handoff, conversation_state, audio_asset, message_log, webhook_event, order_item, payment, customer_order, variant, product, delivery_zone, customer CASCADE",
+            "TRUNCATE conversation_turn, order_event, customer_note, handoff, conversation_state, audio_asset, message_log, webhook_event, order_item, payment, customer_order, variant, product, delivery_zone, customer CASCADE",
         ).update()
         val business = businesses.ensure("Ama's Closet", "PHONE_NUMBER_ID")
         jdbc.sql("UPDATE business SET name = 'Ama''s Closet' WHERE id = :b").param("b", business.id).update()
@@ -172,6 +172,27 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         tapButton(orderButtonIdFromDb())
         assertEquals(2, count("SELECT sum(reserved) FROM variant"))
         assertTrue(lastReply().contains("already confirmed"))
+
+        // Phase I.1: each turn is recorded for insights, and the order keeps its history.
+        assertEquals(1, count("SELECT count(*) FROM conversation_turn WHERE intent = 'PLACE_ORDER' AND route = 'PROPOSE_ORDER' AND order_id IS NOT NULL AND products @> '[{\"code\":\"SNK-AIR\",\"colour\":\"black\",\"qty\":2}]'"))
+        assertEquals(2, count("SELECT count(*) FROM conversation_turn WHERE route = 'CONFIRM_ORDER' AND intent IS NULL"))
+        assertEquals(1, count("SELECT count(*) FROM order_event WHERE from_status IS NULL AND to_status = 'PENDING_CONFIRMATION' AND actor = 'AGENT'"))
+        assertEquals(1, count("SELECT count(*) FROM order_event WHERE from_status = 'PENDING_CONFIRMATION' AND to_status = 'CONFIRMED' AND actor = 'CUSTOMER'"))
+        assertEquals(0, count("SELECT count(*) FROM message_log WHERE direction = 'OUT' AND sent_by IS DISTINCT FROM 'AGENT'"))
+    }
+
+    @Test
+    fun `a chat the seller took over gets no bot reply, but the message is kept (Phase I_4)`() {
+        text("hello")
+        val before = replies().size
+        jdbc.sql("UPDATE customer SET bot_paused_until = now() + interval '1 hour'").update()
+        text("can I get a discount?")
+        assertEquals(before, replies().size, "the bot stays quiet")
+        assertEquals(1, count("SELECT count(*) FROM message_log WHERE direction = 'IN' AND text = 'can I get a discount?' AND handled_at IS NOT NULL"))
+
+        jdbc.sql("UPDATE customer SET bot_paused_until = now() - interval '1 minute'").update()
+        text("hello again")
+        assertEquals(before + 1, replies().size, "the bot is back once the takeover ends")
     }
 
     private fun orderButtonIdFromDb() = "confirm:" + jdbc.sql("SELECT id FROM customer_order").query(UUID::class.java).single()
@@ -301,6 +322,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         assertTrue(reply.contains("pick:SIZE:0:43"), reply)
         assertFalse(reply.contains("pick:SIZE:0:42"), reply)
         assertEquals(0, count("SELECT count(*) FROM customer_order"))
+        assertEquals(1, count("SELECT count(*) FROM conversation_turn WHERE route = 'CLARIFY' AND missing_kind = 'STOCK' AND missing_detail = 'SNK-AIR|black|42'"))
     }
 
     @Test

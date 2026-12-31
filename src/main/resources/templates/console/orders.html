@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Orders · Order Assistant</title></head>
+<body>
+<section class="stack">
+  <div class="page-head wide">
+    <div class="row between">
+      <h1>Orders</h1>
+      <a class="btn btn-secondary btn-sm" th:href="@{/console/exports/orders.csv(period=${f.period})}"
+         th:text="${f.period == ''} ? 'Download all (CSV)' : 'Download (CSV)'">Download (CSV)</a>
+    </div>
+    <p>Every order the assistant took. Send them out, mark them delivered and record money you received.</p>
+  </div>
+
+  <nav class="tabs" aria-label="Order status">
+    <a th:each="t : ${tabs}" th:href="@{/console/orders(tab=${t.key})}" th:classappend="${t == tab} ? 'on'" th:attr="aria-current=${t == tab} ? 'page' : null">
+      <span th:text="${t.label}">Confirmed</span> <span class="tab-count" th:text="${counts[t.key]}">3</span></a>
+  </nav>
+
+  <form class="filters" method="get" th:action="@{/console/orders}" role="search">
+    <input type="hidden" name="tab" th:value="${tab.key}">
+    <div class="field grow"><label for="q">Search</label>
+      <input type="search" id="q" name="q" th:value="${f.q}" placeholder="Customer name, number or #order"></div>
+    <div class="field"><label for="period">Placed</label>
+      <select id="period" name="period">
+        <option value="" th:selected="${f.period == ''}">Any time</option>
+        <option value="today" th:selected="${f.period == 'today'}">Today</option>
+        <option value="7d" th:selected="${f.period == '7d'}">Last 7 days</option>
+        <option value="30d" th:selected="${f.period == '30d'}">Last 30 days</option>
+      </select></div>
+    <div class="field"><label for="region">Region</label>
+      <select id="region" name="region">
+        <option value="">All regions</option>
+        <option th:each="r : ${regions}" th:value="${r}" th:text="${r}" th:selected="${f.region == r}">Ashanti</option>
+      </select></div>
+    <div class="field"><label for="bus">Delivery</label>
+      <select id="bus" name="bus">
+        <option value="" th:selected="${f.bus == ''}">Any</option>
+        <option value="no" th:selected="${f.bus == 'no'}">Your areas</option>
+        <option value="yes" th:selected="${f.bus == 'yes'}">By bus</option>
+      </select></div>
+    <button class="btn btn-secondary" type="submit">Filter</button>
+  </form>
+
+  <ul class="order-list" th:if="${!rows.isEmpty()}">
+    <li th:each="r : ${rows}">
+      <a class="order-row" th:href="@{/console/orders/{id}(id=${r.id})}">
+        <span class="order-ref"><span class="mono" th:text="${r.ref}">#AB12CD</span><span class="small muted" th:text="${r.date}">2 Dec, 10:02</span></span>
+        <span class="order-main"><span class="strong" th:text="${r.customer}">Kofi Mensah</span><span class="small muted" th:text="${r.items}">2 × Air Max</span></span>
+        <span class="order-where small"><th:block th:text="${r.region != null ? r.region : 'No region yet'}">Ashanti</th:block>
+          <span class="badge plain" th:if="${r.byBus}">By bus</span></span>
+        <span class="order-money"><span class="strong" th:text="${r.total}">GHS 920</span>
+          <span class="badge" th:if="${r.payment != null}" th:classappend="${r.paymentTone}" th:text="${r.payment}">Unpaid</span></span>
+        <span class="order-state">
+          <span class="badge" th:classappend="|status-${r.status}|" th:text="${r.statusLabel}">Confirmed</span>
+          <span class="small muted" th:if="${r.waiting != null}" th:text="|waiting ${r.waiting}|">waiting 3 h</span>
+        </span>
+      </a>
+    </li>
+  </ul>
+  <div class="empty" th:if="${rows.isEmpty()}">
+    <h3 th:text="|No orders ${#strings.toLowerCase(tab.label)}|">No orders</h3>
+    <p th:if="${tab.key == 'confirmed'}">Confirmed orders waiting to be sent out show here, oldest first.</p>
+    <p th:if="${tab.key == 'pending'}">Prices the bot sent that the customer hasn't confirmed yet show here.</p>
+  </div>
+</section>
+</body>
+</html>

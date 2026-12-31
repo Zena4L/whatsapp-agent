@@ -25,7 +25,8 @@
   </div>
 </header>
 <div class="shell">
-  <aside>
+  <aside th:classappend="${status.live} ? 'live'">
+    <nav th:replace="~{console/fragments :: shopnav}"></nav>
     <div th:replace="~{console/fragments :: steps(oob=false)}"></div>
   </aside>
   <main>

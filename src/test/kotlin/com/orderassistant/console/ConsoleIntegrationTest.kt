@@ -7,6 +7,8 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -79,7 +81,7 @@ class ConsoleIntegrationTest {
     @BeforeEach
     fun reset() {
         jdbc.sql(
-            "TRUNCATE handoff, conversation_state, audio_asset, message_log, webhook_event, order_item, payment, customer_order, variant, product, delivery_zone, customer, whatsapp_account, seller_user, business CASCADE",
+            "TRUNCATE conversation_turn, order_event, customer_note, handoff, conversation_state, audio_asset, message_log, webhook_event, order_item, payment, customer_order, variant, product, delivery_zone, customer, whatsapp_account, seller_user, business CASCADE",
         ).update()
         graph.requests.clear()
     }
@@ -306,5 +308,408 @@ class ConsoleIntegrationTest {
         mvc.perform(post("/console/profile/preview").with(user(seller)).with(csrf()).header("HX-Request", "true").param("name", "Kofi Kicks"))
             .andExpect(status().isOk)
             .andExpect(content().string(org.hamcrest.Matchers.containsString("order assistant for Kofi Kicks")))
+    }
+
+    // --- Phase I: shop pages -------------------------------------------------------------------------------
+
+    /** One real customer who asked, ordered and confirmed, plus a test-chat customer who must not be counted. */
+    private fun seedSale(seller: SellerPrincipal, name: String): UUID {
+        val shop = seller.businessId
+        val customer = UUID.randomUUID()
+        jdbc.sql("INSERT INTO customer (id, business_id, wa_user_id, display_name) VALUES (:id, :b, :w, :n)")
+            .param("id", customer).param("b", shop).param("w", "2332000" + (10000..99999).random()).param("n", name).update()
+        jdbc.sql("INSERT INTO message_log (id, business_id, customer_id, direction, modality, text) VALUES (:id, :b, :c, 'IN', 'TEXT', 'I want the sneakers')")
+            .param("id", UUID.randomUUID()).param("b", shop).param("c", customer).update()
+        val product = UUID.randomUUID()
+        val variant = UUID.randomUUID()
+        jdbc.sql("INSERT INTO product (id, business_id, code, name, price_minor) VALUES (:id, :b, 'SNK', :n, 45000)")
+            .param("id", product).param("b", shop).param("n", "$name's sneakers").update()
+        jdbc.sql("INSERT INTO variant (id, business_id, product_id, stock) VALUES (:id, :b, :p, 5)").param("id", variant).param("b", shop).param("p", product).update()
+        jdbc.sql("INSERT INTO conversation_turn (id, business_id, customer_id, modality, intent, route, products) VALUES (:id, :b, :c, 'TEXT', 'PLACE_ORDER', 'PROPOSE_ORDER', '[{\"code\":\"SNK\"}]')")
+            .param("id", UUID.randomUUID()).param("b", shop).param("c", customer).update()
+        val order = UUID.randomUUID()
+        jdbc.sql("INSERT INTO customer_order (id, business_id, customer_id, status, total_minor, delivery_region) VALUES (:id, :b, :c, 'CONFIRMED', 45000, 'Ashanti')")
+            .param("id", order).param("b", shop).param("c", customer).update()
+        jdbc.sql("INSERT INTO order_item (id, business_id, order_id, variant_id, qty, unit_price_minor) VALUES (:id, :b, :o, :v, 1, 45000)")
+            .param("id", UUID.randomUUID()).param("b", shop).param("o", order).param("v", variant).update()
+        for (to in listOf("PENDING_CONFIRMATION", "CONFIRMED")) {
+            jdbc.sql("INSERT INTO order_event (id, business_id, order_id, to_status, actor) VALUES (:id, :b, :o, :t, 'AGENT')")
+                .param("id", UUID.randomUUID()).param("b", shop).param("o", order).param("t", to).update()
+        }
+        jdbc.sql("UPDATE business SET agent_enabled = TRUE WHERE id = :b").param("b", shop).update()
+        return customer
+    }
+
+    @Test
+    fun `a live shop opens on its Overview, with its own numbers only (Phase I_3)`() {
+        val ama = signUp("Ama's Closet", "ama@shop.test")
+        val kofi = signUp("Kofi's Kicks", "kofi@shop.test")
+        seedSale(ama, "Akosua")
+        seedSale(kofi, "Yaw")
+
+        mvc.perform(get("/console").with(user(ama))).andExpect(redirectedUrl("/console/overview"))
+        val html = mvc.perform(get("/console/overview").param("period", "30d").with(user(ama)))
+            .andExpect(status().isOk).andReturn().response.contentAsString
+        for (expected in listOf("Overview", "the last 30 days", "People who messaged", "Akosua&#39;s sneakers", "Ashanti", "GHS 450", "Needs your attention", "Conversations")) {
+            assertTrue(html.contains(expected), "missing: $expected")
+        }
+        assertFalse(html.contains("Yaw&#39;s sneakers"), "another shop's product leaked into the Overview")
+        assertFalse(html.contains("style=\""), "inline styles break the CSP")
+
+        mvc.perform(get("/console/overview/attention").with(user(ama)))
+            .andExpect(status().isOk).andExpect(content().string(containsString("Confirmed, not sent yet")))
+    }
+
+    @Test
+    fun `a shop with no customers yet gets an empty Overview, not an error`() {
+        val seller = signUp("Fresh Shop", "fresh@shop.test")
+        mvc.perform(get("/console/overview").param("period", "today").with(user(seller)))
+            .andExpect(status().isOk).andExpect(content().string(containsString("No customer messages in this period yet")))
+        mvc.perform(get("/console/overview").param("period", "custom").param("from", "nonsense").with(user(seller)))
+            .andExpect(status().isOk).andExpect(content().string(containsString("the last 7 days")))
+    }
+
+    // --- Phase I.4: conversations --------------------------------------------------------------------------
+
+    private fun chatCustomer(seller: SellerPrincipal, name: String, lastInboundAgo: java.time.Duration, test: Boolean = false): UUID {
+        val id = UUID.randomUUID()
+        jdbc.sql("INSERT INTO customer (id, business_id, wa_user_id, display_name, is_test) VALUES (:id, :b, :w, :n, :t)")
+            .param("id", id).param("b", seller.businessId).param("w", "2332000" + (10000..99999).random()).param("n", name).param("t", test).update()
+        jdbc.sql("INSERT INTO message_log (id, business_id, customer_id, direction, modality, text, sent_at) VALUES (:id, :b, :c, 'IN', 'TEXT', :x, :at)")
+            .param("id", UUID.randomUUID()).param("b", seller.businessId).param("c", id).param("x", "Hello from $name")
+            .param("at", java.sql.Timestamp.from(java.time.Instant.now().minus(lastInboundAgo))).update()
+        return id
+    }
+
+    @Test
+    fun `the inbox lists real chats, and the seller can take over, reply and hand back (Phase I_4)`() {
+        val seller = signUp("Ama's Closet", "ama@shop.test")
+        jdbc.sql("UPDATE business SET whatsapp_phone_number_id = 'PNID_AMA' WHERE id = :b").param("b", seller.businessId).update()
+        val esi = chatCustomer(seller, "Esi Owusu", java.time.Duration.ofMinutes(5))
+        chatCustomer(seller, "Seller trying it", java.time.Duration.ofMinutes(1), test = true)
+        jdbc.sql("INSERT INTO handoff (id, business_id, customer_id, reason) VALUES (:id, :b, :c, 'wants a discount')")
+            .param("id", UUID.randomUUID()).param("b", seller.businessId).param("c", esi).update()
+
+        val list = mvc.perform(get("/console/conversations").param("filter", "needs").with(user(seller))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(list.contains("Esi Owusu") && list.contains("Asked for you"))
+        assertFalse(list.contains("Seller trying it"), "test chats stay out of the inbox")
+
+        val chat = mvc.perform(get("/console/conversations/$esi").with(user(seller))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(chat.contains("Hello from Esi Owusu") && chat.contains("wants a discount") && chat.contains("left to reply freely"))
+
+        mvc.perform(post("/console/conversations/$esi/takeover").with(user(seller)).with(csrf())).andExpect(redirectedUrl("/console/conversations/$esi"))
+        assertEquals(1, count("SELECT count(*) FROM customer WHERE id = :c AND bot_paused_until > now() + interval '23 hours'", "c" to esi))
+
+        mvc.perform(post("/console/conversations/$esi/reply").with(user(seller)).with(csrf()).param("text", "For you, GHS 870."))
+            .andExpect(redirectedUrl("/console/conversations/$esi"))
+        val sent = graph.requests.single { it.path.endsWith("/PNID_AMA/messages") }
+        assertTrue(sent.body.contains("For you, GHS 870."))
+        assertEquals(1, count("SELECT count(*) FROM message_log WHERE customer_id = :c AND direction = 'OUT' AND sent_by = 'SELLER' AND seller_user_id IS NOT NULL", "c" to esi))
+
+        mvc.perform(post("/console/conversations/$esi/handback").with(user(seller)).with(csrf())).andExpect(redirectedUrl("/console/conversations/$esi"))
+        assertEquals(1, count("SELECT count(*) FROM customer WHERE id = :c AND bot_paused_until IS NULL", "c" to esi))
+        assertEquals(0, count("SELECT count(*) FROM handoff WHERE customer_id = :c AND resolved_at IS NULL", "c" to esi))
+    }
+
+    @Test
+    fun `no reply outside the 24-hour window, and no reaching another shop's chats`() {
+        val ama = signUp("Ama's Closet", "ama@shop.test")
+        val kofi = signUp("Kofi's Kicks", "kofi@shop.test")
+        jdbc.sql("UPDATE business SET whatsapp_phone_number_id = 'PNID_AMA' WHERE id = :b").param("b", ama.businessId).update()
+        val old = chatCustomer(ama, "Yaw Old", java.time.Duration.ofHours(30))
+        val kofisCustomer = chatCustomer(kofi, "Kofi's customer", java.time.Duration.ofMinutes(2))
+
+        mvc.perform(get("/console/conversations/$old").with(user(ama))).andExpect(content().string(containsString("more than 24 hours ago")))
+        mvc.perform(post("/console/conversations/$old/reply").with(user(ama)).with(csrf()).param("text", "Hello?"))
+            .andExpect(redirectedUrl("/console/conversations/$old"))
+        assertTrue(graph.requests.none { it.path.contains("/messages") }, "nothing may be sent outside the window")
+        assertEquals(0, count("SELECT count(*) FROM message_log WHERE customer_id = :c AND direction = 'OUT'", "c" to old))
+
+        mvc.perform(get("/console/conversations/$kofisCustomer").with(user(ama))).andExpect(status().isNotFound)
+        mvc.perform(post("/console/conversations/$kofisCustomer/takeover").with(user(ama)).with(csrf())).andExpect(status().isNotFound)
+        mvc.perform(post("/console/conversations/$kofisCustomer/reply").with(user(ama)).with(csrf()).param("text", "hi")).andExpect(status().isNotFound)
+        assertEquals(1, count("SELECT count(*) FROM customer WHERE id = :c AND bot_paused_until IS NULL", "c" to kofisCustomer))
+        mvc.perform(post("/console/conversations/$old/takeover").with(user(ama))).andExpect(status().isForbidden)  // no CSRF token
+    }
+
+    @Test
+    fun `an htmx poll after the session ended sends the page to login, and isn't where login lands`() {
+        mvc.perform(get("/console/overview/attention").header("HX-Request", "true"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("HX-Redirect", "/console/login"))
+        mvc.perform(get("/console/overview")).andExpect(redirectedUrl("/console/login"))
+    }
+
+    // --- Phase I.5: orders ---------------------------------------------------------------------------------
+
+    private fun orderOf(customer: UUID): UUID =
+        jdbc.sql("SELECT id FROM customer_order WHERE customer_id = :c").param("c", customer).query(UUID::class.java).single()
+
+    @Test
+    fun `orders list and detail, send out with a notice, deliver takes stock off the shelf (Phase I_5)`() {
+        val ama = signUp("Ama's Closet", "ama@shop.test")
+        val kofi = signUp("Kofi's Kicks", "kofi@shop.test")
+        jdbc.sql("UPDATE business SET whatsapp_phone_number_id = 'PNID_AMA' WHERE id = :b").param("b", ama.businessId).update()
+        val akosua = seedSale(ama, "Akosua")
+        val kofisOrder = orderOf(seedSale(kofi, "Yaw"))
+        val order = orderOf(akosua)
+        jdbc.sql("UPDATE variant SET reserved = 1 WHERE business_id = :b").param("b", ama.businessId).update()
+
+        val list = mvc.perform(get("/console/orders").param("tab", "confirmed").with(user(ama))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(list.contains("Akosua") && list.contains("Unpaid") && list.contains("Ashanti"))
+        assertFalse(list.contains("Yaw"), "another shop's order leaked into the list")
+        mvc.perform(get("/console/orders/$kofisOrder").with(user(ama))).andExpect(status().isNotFound)
+        mvc.perform(post("/console/orders/$kofisOrder/out").with(user(ama)).with(csrf())).andExpect(status().isNotFound)
+
+        val detail = mvc.perform(get("/console/orders/$order").with(user(ama))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(detail.contains("Mark out for delivery") && detail.contains("Price sent") && detail.contains("Akosua&#39;s sneakers"))
+
+        mvc.perform(post("/console/orders/$order/out").with(user(ama)).with(csrf()).param("notify", "true")).andExpect(redirectedUrl("/console/orders/$order"))
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE id = :o AND status = 'OUT_FOR_DELIVERY'", "o" to order))
+        assertEquals(1, count("SELECT count(*) FROM order_event WHERE order_id = :o AND to_status = 'OUT_FOR_DELIVERY' AND actor = 'SELLER' AND seller_user_id IS NOT NULL", "o" to order))
+        assertTrue(graph.requests.single { it.path.endsWith("/PNID_AMA/messages") }.body.contains("is on its way"))
+        assertEquals(1, count("SELECT count(*) FROM message_log WHERE customer_id = :c AND sent_by = 'SYSTEM' AND order_id = :o", "c" to akosua, "o" to order))
+        assertEquals(1, count("SELECT count(*) FROM customer WHERE id = :c AND bot_paused_until IS NULL", "c" to akosua), "a notice doesn't take the chat from the bot")
+
+        mvc.perform(post("/console/orders/$order/delivered").with(user(ama)).with(csrf())).andExpect(redirectedUrl("/console/orders/$order"))
+        assertEquals(1, count("SELECT count(*) FROM variant WHERE business_id = :b AND stock = 4 AND reserved = 0", "b" to ama.businessId))
+        assertEquals(1, graph.requests.count { it.path.endsWith("/messages") }, "no notice unless the seller ticks the box")
+
+        mvc.perform(post("/console/orders/$order/cancel").with(user(ama)).with(csrf())).andExpect(redirectedUrl("/console/orders/$order"))
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE id = :o AND status = 'DELIVERED'", "o" to order), "a delivered order can't be cancelled")
+    }
+
+    @Test
+    fun `cancelling gives reserved stock back, and payments are recorded without changing the status`() {
+        val ama = signUp("Ama's Closet", "ama@shop.test")
+        val order = orderOf(seedSale(ama, "Akosua"))
+        jdbc.sql("UPDATE variant SET reserved = 1 WHERE business_id = :b").param("b", ama.businessId).update()
+
+        mvc.perform(post("/console/orders/$order/payment").with(user(ama)).with(csrf()).param("amount", "abc").param("method", "MoMo"))
+            .andExpect(redirectedUrl("/console/orders/$order"))
+        assertEquals(0, count("SELECT count(*) FROM payment WHERE order_id = :o", "o" to order))
+        mvc.perform(post("/console/orders/$order/payment").with(user(ama)).with(csrf()).param("amount", "200.50").param("method", "Cash").param("note", "at the shop"))
+            .andExpect(redirectedUrl("/console/orders/$order"))
+        assertEquals(1, count("SELECT count(*) FROM payment WHERE order_id = :o AND provider = 'MANUAL' AND amount_minor = 20050 AND raw->>'method' = 'Cash'", "o" to order))
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE id = :o AND status = 'CONFIRMED'", "o" to order))
+        mvc.perform(get("/console/orders/$order").with(user(ama))).andExpect(content().string(containsString("Part paid")))
+
+        mvc.perform(post("/console/orders/$order/cancel").with(user(ama)).with(csrf()).param("reason", "out of stock"))
+            .andExpect(redirectedUrl("/console/orders/$order"))
+        assertEquals(1, count("SELECT count(*) FROM variant WHERE business_id = :b AND stock = 5 AND reserved = 0", "b" to ama.businessId))
+        assertEquals(1, count("SELECT count(*) FROM order_event WHERE order_id = :o AND to_status = 'CANCELLED' AND reason = 'out of stock'", "o" to order))
+        mvc.perform(get("/console/orders").param("tab", "cancelled").with(user(ama))).andExpect(content().string(containsString("Akosua")))
+    }
+
+    // --- Phase I.6: customers ------------------------------------------------------------------------------
+
+    @Test
+    fun `customers list and detail, with filters, tags and notes (Phase I_6)`() {
+        val ama = signUp("Ama's Closet", "ama@shop.test")
+        val kofi = signUp("Kofi's Kicks", "kofi@shop.test")
+        val akosua = seedSale(ama, "Akosua")
+        val esi = chatCustomer(ama, "Esi Asks", java.time.Duration.ofHours(2))
+        chatCustomer(ama, "Seller trying it", java.time.Duration.ofMinutes(1), test = true)
+        val kofisCustomer = chatCustomer(kofi, "Kofi's customer", java.time.Duration.ofMinutes(2))
+        jdbc.sql("INSERT INTO handoff (id, business_id, customer_id, reason) VALUES (:id, :b, :c, 'wants a discount')")
+            .param("id", UUID.randomUUID()).param("b", ama.businessId).param("c", esi).update()
+
+        val all = mvc.perform(get("/console/customers").with(user(ama))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(all.contains("Akosua") && all.contains("Esi Asks") && all.contains("Bought once") && all.contains("Asked for you"))
+        assertFalse(all.contains("Seller trying it") || all.contains("Kofi&#39;s customer"), "test chats and other shops stay out")
+        val ordered = mvc.perform(get("/console/customers").param("kind", "ordered").with(user(ama))).andReturn().response.contentAsString
+        assertTrue(ordered.contains("Akosua") && !ordered.contains("Esi Asks"))
+        val asked = mvc.perform(get("/console/customers").param("kind", "asked").with(user(ama))).andReturn().response.contentAsString
+        assertTrue(asked.contains("Esi Asks") && !asked.contains(">Akosua<"))
+
+        mvc.perform(post("/console/customers/$akosua/tags").with(user(ama)).with(csrf()).param("tags", " VIP, pays on delivery , vip"))
+            .andExpect(redirectedUrl("/console/customers/$akosua"))
+        assertEquals(1, count("SELECT count(*) FROM customer WHERE id = :c AND tags = ARRAY['VIP', 'pays on delivery']", "c" to akosua))
+        val tagged = mvc.perform(get("/console/customers").param("tag", "VIP").with(user(ama))).andReturn().response.contentAsString
+        assertTrue(tagged.contains("Akosua") && !tagged.contains("Esi Asks"))
+        mvc.perform(post("/console/customers/$esi/tags/add").with(user(ama)).with(csrf()).param("tag", "VIP"))
+            .andExpect(redirectedUrl("/console/customers/$esi"))
+        assertEquals(1, count("SELECT count(*) FROM customer WHERE id = :c AND tags = ARRAY['VIP']", "c" to esi))
+
+        mvc.perform(post("/console/customers/$akosua/notes").with(user(ama)).with(csrf()).param("text", "Prefers delivery after 5 pm"))
+            .andExpect(redirectedUrl("/console/customers/$akosua"))
+        mvc.perform(post("/console/customers/$akosua/notes").with(user(ama)).with(csrf()).param("text", "   "))
+        assertEquals(1, count("SELECT count(*) FROM customer_note WHERE customer_id = :c AND seller_user_id IS NOT NULL", "c" to akosua))
+
+        val detail = mvc.perform(get("/console/customers/$akosua").with(user(ama))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(detail.contains("Prefers delivery after 5 pm") && detail.contains("I want the sneakers") && detail.contains("· Confirmed")
+            && detail.contains("GHS 450") && detail.contains("pays on delivery"))
+
+        val note = jdbc.sql("SELECT id FROM customer_note WHERE customer_id = :c").param("c", akosua).query(UUID::class.java).single()
+        mvc.perform(get("/console/customers/$kofisCustomer").with(user(ama))).andExpect(status().isNotFound)
+        mvc.perform(post("/console/customers/$kofisCustomer/tags").with(user(ama)).with(csrf()).param("tags", "x")).andExpect(status().isNotFound)
+        mvc.perform(post("/console/customers/$kofisCustomer/notes").with(user(ama)).with(csrf()).param("text", "x")).andExpect(status().isNotFound)
+        mvc.perform(post("/console/customers/$akosua/notes/$note/delete").with(user(kofi)).with(csrf())).andExpect(status().isNotFound)
+        assertEquals(1, count("SELECT count(*) FROM customer_note WHERE id = :n", "n" to note), "another shop can't delete the note")
+        mvc.perform(post("/console/customers/$akosua/notes/$note/delete").with(user(ama))).andExpect(status().isForbidden)  // no CSRF token
+        mvc.perform(post("/console/customers/$akosua/notes/$note/delete").with(user(ama)).with(csrf())).andExpect(redirectedUrl("/console/customers/$akosua"))
+        assertEquals(0, count("SELECT count(*) FROM customer_note WHERE id = :n", "n" to note))
+    }
+
+    // --- Phase I.7: insights -------------------------------------------------------------------------------
+
+    /** A price the bot sent [ago] that [customer] hasn't confirmed, for the first product of the shop. */
+    private fun pendingPrice(seller: SellerPrincipal, customer: UUID, ago: java.time.Duration): UUID {
+        val variant = jdbc.sql("SELECT v.id FROM variant v WHERE v.business_id = :b LIMIT 1").param("b", seller.businessId).query(UUID::class.java).single()
+        val order = UUID.randomUUID()
+        jdbc.sql("INSERT INTO customer_order (id, business_id, customer_id, status, total_minor, delivery_location, created_at) VALUES (:id, :b, :c, 'PENDING_CONFIRMATION', 47500, 'Adum', :at)")
+            .param("id", order).param("b", seller.businessId).param("c", customer).param("at", java.sql.Timestamp.from(java.time.Instant.now().minus(ago))).update()
+        jdbc.sql("INSERT INTO order_item (id, business_id, order_id, variant_id, qty, unit_price_minor) VALUES (:id, :b, :o, :v, 1, 45000)")
+            .param("id", UUID.randomUUID()).param("b", seller.businessId).param("o", order).param("v", variant).update()
+        return order
+    }
+
+    @Test
+    fun `insights show lost demand and let the seller follow up a waiting price inside the window (Phase I_7)`() {
+        val ama = signUp("Ama's Closet", "ama@shop.test")
+        val kofi = signUp("Kofi's Kicks", "kofi@shop.test")
+        jdbc.sql("UPDATE business SET whatsapp_phone_number_id = 'PNID_AMA' WHERE id = :b").param("b", ama.businessId).update()
+        seedSale(ama, "Akosua")
+        seedSale(kofi, "Yaw")
+        val esi = chatCustomer(ama, "Esi Waits", java.time.Duration.ofHours(5))
+        val yaa = chatCustomer(ama, "Yaa Quiet", java.time.Duration.ofHours(30))
+        val kofisCustomer = chatCustomer(kofi, "Kofi's customer", java.time.Duration.ofHours(4))
+        val waiting = pendingPrice(ama, esi, java.time.Duration.ofHours(4))
+        val tooLate = pendingPrice(ama, yaa, java.time.Duration.ofHours(29))
+        val kofisPrice = pendingPrice(kofi, kofisCustomer, java.time.Duration.ofHours(3))
+        for ((shop, customer, kind, detail) in listOf(
+            listOf(ama.businessId, esi, "STOCK", "SNK|black|42"), listOf(ama.businessId, esi, "PRODUCT", "Jordan 4"),
+            listOf(ama.businessId, yaa, "NOT_SERVED", "tamale"), listOf(kofi.businessId, kofisCustomer, "PRODUCT", "Kofi secret item"),
+        )) {
+            jdbc.sql("INSERT INTO conversation_turn (id, business_id, customer_id, modality, intent, route, missing_kind, missing_detail) VALUES (:id, :b, :c, 'TEXT', 'PLACE_ORDER', 'ASK_AGAIN', :k, :d)")
+                .param("id", UUID.randomUUID()).param("b", shop).param("c", customer).param("k", kind).param("d", detail).update()
+        }
+
+        val page = mvc.perform(get("/console/insights").with(user(ama))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(page.contains("Akosua&#39;s sneakers black, size 42") && page.contains("Jordan 4") && page.contains("Tamale"))
+        assertTrue(page.contains("Esi Waits") && page.contains("Yaa Quiet") && page.contains("Last wrote over 24 h ago"))
+        assertFalse(page.contains("Kofi secret item") || page.contains("Kofi&#39;s customer"), "another shop's insights leaked")
+
+        mvc.perform(post("/console/insights/carts/$waiting/follow-up").with(user(ama)).with(csrf())).andExpect(redirectedUrl("/console/insights#carts"))
+        val sent = graph.requests.single { it.path.endsWith("/PNID_AMA/messages") }
+        assertTrue(sent.body.contains("is still waiting") && sent.body.contains("GHS 475") && sent.body.contains("Yes, confirm"), sent.body)
+        assertEquals(1, count("SELECT count(*) FROM message_log WHERE order_id = :o AND sent_by = 'SYSTEM' AND modality = 'BUTTONS'", "o" to waiting))
+        assertEquals(1, count("SELECT count(*) FROM customer WHERE id = :c AND bot_paused_until IS NULL", "c" to esi), "the bot keeps the chat to handle the tap")
+        mvc.perform(get("/console/insights").with(user(ama))).andExpect(content().string(containsString("Remind again")))
+
+        mvc.perform(post("/console/insights/carts/$tooLate/follow-up").with(user(ama)).with(csrf())).andExpect(redirectedUrl("/console/insights#carts"))
+        mvc.perform(post("/console/insights/carts/$kofisPrice/follow-up").with(user(ama)).with(csrf())).andExpect(status().isNotFound)
+        mvc.perform(post("/console/insights/carts/$waiting/follow-up").with(user(ama))).andExpect(status().isForbidden)  // no CSRF token
+        jdbc.sql("UPDATE customer_order SET status = 'CANCELLED' WHERE id = :o").param("o", waiting).update()
+        mvc.perform(post("/console/insights/carts/$waiting/follow-up").with(user(ama)).with(csrf())).andExpect(redirectedUrl("/console/insights#carts"))
+        assertEquals(1, graph.requests.count { it.path.endsWith("/messages") }, "only the reminder inside the window for a waiting price is sent")
+    }
+
+    // --- Phase I.8: CSV exports ----------------------------------------------------------------------------
+
+    @Test
+    fun `CSV exports hold only this shop's real customers, open cleanly in Excel and aren't cached (Phase I_8)`() {
+        val ama = signUp("Ama's Closet", "ama@shop.test")
+        val kofi = signUp("Kofi's Kicks", "kofi@shop.test")
+        val akosua = seedSale(ama, "Akosua")
+        seedSale(kofi, "Yaw")
+        chatCustomer(ama, "Seller trying it", java.time.Duration.ofMinutes(1), test = true)
+        val sneaky = chatCustomer(ama, "=HYPERLINK(\"http://x\")", java.time.Duration.ofMinutes(3))
+        jdbc.sql("UPDATE customer SET tags = ARRAY['VIP'] WHERE id = :c").param("c", akosua).update()
+        jdbc.sql("INSERT INTO conversation_turn (id, business_id, customer_id, modality, intent, route, missing_kind, missing_detail) VALUES (:id, :b, :c, 'TEXT', 'PLACE_ORDER', 'ASK_AGAIN', 'PRODUCT', 'Jordan 4')")
+            .param("id", UUID.randomUUID()).param("b", ama.businessId).param("c", sneaky).update()
+
+        val res = mvc.perform(get("/console/exports/customers.csv").with(user(ama))).andExpect(status().isOk).andReturn().response
+        val customers = res.getContentAsString(Charsets.UTF_8)
+        assertTrue(customers.startsWith("\uFEFFName,Phone"), customers.take(40))
+        assertTrue(res.getHeader("Content-Disposition")!!.contains("customers-ama-s-closet-all-"))
+        assertTrue(res.getHeader("Cache-Control")!!.contains("no-store"))
+        assertTrue(customers.contains("Akosua") && customers.contains("VIP") && customers.contains("450.00"))
+        assertTrue(customers.contains("\"'=HYPERLINK(\"\"http://x\"\")\""), "a formula-looking name must be made inert")
+        assertFalse(customers.contains("Seller trying it") || customers.contains("Yaw"), "test chats and other shops stay out")
+
+        val orders = mvc.perform(get("/console/exports/orders.csv").param("period", "7d").with(user(ama))).andExpect(status().isOk)
+            .andReturn().response.getContentAsString(Charsets.UTF_8)
+        assertTrue(orders.contains("Akosua's sneakers") && orders.contains(",Confirmed,") && orders.contains("Ashanti"))
+        assertFalse(orders.contains("Yaw"))
+        jdbc.sql("UPDATE customer_order SET created_at = now() - interval '40 days' WHERE customer_id = :c").param("c", akosua).update()
+        val recent = mvc.perform(get("/console/exports/orders.csv").param("period", "30d").with(user(ama))).andReturn().response.getContentAsString(Charsets.UTF_8)
+        assertFalse(recent.contains("Akosua"), "the period filter applies")
+
+        val lost = mvc.perform(get("/console/exports/lost-demand.csv").with(user(ama))).andExpect(status().isOk).andReturn().response.getContentAsString(Charsets.UTF_8)
+        assertTrue(lost.contains("Not on your list,Jordan 4,1,"))
+
+        mvc.perform(get("/console/exports/customers.csv")).andExpect(redirectedUrl("/console/login"))
+    }
+
+    // --- Phase I.9: daily summary --------------------------------------------------------------------------
+
+    @Autowired lateinit var summaries: com.orderassistant.insights.DailySummaryService
+
+    @Test
+    fun `the daily summary shows on Overview and goes to the seller's phone once a day as a template (Phase I_9)`() {
+        val ama = signUp("Ama's Closet", "ama@shop.test")
+        val kofi = signUp("Kofi's Kicks", "kofi@shop.test")
+        seedSale(ama, "Akosua")
+        seedSale(kofi, "Yaw")
+        chatCustomer(ama, "Seller trying it", java.time.Duration.ofMinutes(1), test = true)
+        jdbc.sql("UPDATE business SET whatsapp_phone_number_id = 'PNID_AMA', handoff_phone = '024 123 4567' WHERE id = :b").param("b", ama.businessId).update()
+        jdbc.sql("UPDATE business SET whatsapp_phone_number_id = 'PNID_KOFI', handoff_phone = '020 000 0000' WHERE id = :b").param("b", kofi.businessId).update()
+
+        val overview = mvc.perform(get("/console/overview").with(user(ama))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(overview.contains("Today's summary") && overview.contains("1 person messaged you and 1 order confirmed, worth GHS 450"), overview)
+        assertTrue(overview.contains("Turn on the daily summary"))
+
+        mvc.perform(post("/console/profile/summary").with(user(ama)).with(csrf()).param("enabled", "true").param("hour", "0"))
+            .andExpect(redirectedUrl("/console/profile"))
+        assertEquals(1, count("SELECT count(*) FROM business WHERE id = :b AND summary_enabled AND summary_hour = 0", "b" to ama.businessId))
+        mvc.perform(post("/console/profile/summary").with(user(ama)).param("enabled", "true")).andExpect(status().isForbidden)  // no CSRF token
+
+        assertEquals(1, summaries.runDue(), "only Ama turned it on")
+        val sent = graph.requests.single { it.path.endsWith("/messages") }
+        assertTrue(sent.path.endsWith("/PNID_AMA/messages"))
+        assertTrue(sent.body.contains("\"to\":\"233241234567\"") && sent.body.contains("\"type\":\"template\"") && sent.body.contains("\"daily_summary\""), sent.body)
+        assertTrue(sent.body.contains("1 person") && sent.body.contains("GHS 450") && !sent.body.contains("Yaw"), sent.body)
+        assertEquals(1, count("SELECT count(*) FROM business WHERE id = :b AND summary_sent_on IS NOT NULL", "b" to ama.businessId))
+
+        assertEquals(0, summaries.runDue(), "once a day")
+        assertEquals(1, graph.requests.count { it.path.endsWith("/messages") })
+        mvc.perform(get("/console/overview").with(user(ama))).andExpect(content().string(containsString("Sending starts once WhatsApp approves")))
+    }
+
+    // --- Phase I.10: every Phase I read and write refuses another shop's id ---------------------------------
+
+    @Autowired lateinit var customersRepo: com.orderassistant.customers.CustomersRepository
+    @Autowired lateinit var ordersRepo: com.orderassistant.orders.OrdersRepository
+    @Autowired lateinit var inboxRepo: com.orderassistant.inbox.InboxRepository
+    @Autowired lateinit var exportsRepo: com.orderassistant.exports.ExportsRepository
+    @Autowired lateinit var replies: com.orderassistant.inbox.SellerReplies
+
+    @Test
+    fun `Phase I repositories refuse a seller asking for another shop, even past the controllers (Phase I_10)`() {
+        val ama = signUp("Ama's Closet", "ama@shop.test")
+        val kofi = signUp("Kofi's Kicks", "kofi@shop.test")
+        val yaw = seedSale(kofi, "Yaw")
+        val order = orderOf(yaw)
+        val k = kofi.businessId
+        val calls: List<Pair<String, () -> Any?>> = listOf(
+            "customers.list" to { customersRepo.list(k, com.orderassistant.customers.CustomerFilter()) },
+            "customers.setTags" to { customersRepo.setTags(k, yaw, listOf("x")) },
+            "customers.addNote" to { customersRepo.addNote(k, yaw, ama.userId, "x") },
+            "orders.detail" to { ordersRepo.detail(k, order) },
+            "inbox.chats" to { inboxRepo.chats(k, "all", null) },
+            "inbox.pause" to { inboxRepo.pause(k, yaw, java.time.Instant.now()) },
+            "exports.customers" to { exportsRepo.customers(k, null, null) },
+            "replies.send" to { replies.send(k, yaw, ama.userId, "hi") },
+            "replies.notify" to { replies.notify(k, yaw, ama.userId, "hi", order) },
+        )
+        com.orderassistant.asSeller(ama) {
+            for ((name, call) in calls) {
+                assertThrows(org.springframework.security.access.AccessDeniedException::class.java, { call() }, "$name let Ama reach Kofi's shop")
+            }
+        }
+        assertEquals(1, count("SELECT count(*) FROM customer WHERE id = :c AND tags = '{}' AND bot_paused_until IS NULL", "c" to yaw))
+        assertEquals(0, count("SELECT count(*) FROM customer_note"))
+        assertTrue(graph.requests.isEmpty())
     }
 }

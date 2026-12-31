@@ -8,6 +8,7 @@
     <p>It only answers from what you write here and your product list. It never makes up prices or promises.</p>
   </div>
   <div class="cols">
+    <div class="stack">
     <form class="card" method="post" th:action="@{/console/profile}" th:object="${form}">
       <div class="fields">
         <div class="field wide">
@@ -44,6 +45,20 @@
         <a class="btn btn-ghost" th:href="@{/console/catalog}">Next: products</a>
       </div>
     </form>
+
+    <form class="card" id="summary" method="post" th:action="@{/console/profile/summary}">
+      <h2>Daily summary on WhatsApp</h2>
+      <p class="hint">Every evening we send your phone above a short note: who messaged, orders confirmed, money still owed,
+        what to send out and anything waiting for you. You can see today's on your Overview.</p>
+      <p class="hint" th:unless="${hasPhone}">Add your phone above first, so we know where to send it.</p>
+      <div class="hour-row">
+        <label class="tick"><input type="checkbox" name="enabled" value="true" th:checked="${summaryOn}"> Send me the daily summary</label>
+        <div class="field"><label for="hour">At</label>
+          <select id="hour" name="hour"><option th:each="h : ${hours}" th:value="${h}" th:text="|${h < 10 ? '0' + h : h}:00|" th:selected="${h == summaryHour}">20:00</option></select></div>
+        <button class="btn btn-secondary btn-sm" type="submit">Save</button>
+      </div>
+    </form>
+    </div>
 
     <aside class="sticky" aria-label="Greeting preview">
       <p class="label">What customers see first</p>

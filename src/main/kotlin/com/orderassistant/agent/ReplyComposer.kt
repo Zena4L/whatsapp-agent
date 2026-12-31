@@ -189,6 +189,45 @@ class ReplyComposer(private val shop: ShopContext) {
         return TextReply("${product.name}: ${money(product.priceMinor)}. ${options.ifEmpty { "" }}${if (options.isNotEmpty()) ". " else ""}$stock", ReplyTopic(productId = product.id))
     }
 
+    /**
+     * Phase I.5: what the customer is told when the seller changes their order in the console. Amounts and statuses
+     * come from the database; only the cancel reason is the seller's own words.
+     */
+    fun sellerUpdate(order: OrderView, reason: String? = null): TextReply {
+        val items = order.lines.joinToString(", ") { line(it) }
+        val text = when (order.status) {
+            OrderStatus.OUT_FOR_DELIVERY -> "Good news: your order ($items) from ${shop.business.name} is on its way." +
+                if (order.deliveryByBus) " It's going by bus: please pay the bus fare when you collect it." else ""
+            OrderStatus.DELIVERED -> "Your order ($items) is marked as delivered. Thank you for buying from ${shop.business.name}!"
+            OrderStatus.CANCELLED -> "Sorry, ${shop.business.name} has cancelled your order ($items)." +
+                (reason?.trim()?.takeIf { it.isNotEmpty() }?.let { " Reason: $it." } ?: "") + " Message us here if you have any questions."
+            else -> "Your order ($items) is now ${statusText(order.status)}."
+        }
+        return TextReply(text, ReplyTopic(orderId = order.id))
+    }
+
+    /** Phase I.5: the seller recorded money they received for this order. */
+    fun paymentReceived(order: OrderView, amountMinor: Long, paidSoFarMinor: Long): TextReply {
+        val left = order.totalMinor - paidSoFarMinor
+        val rest = if (left > 0) " ${money(left)} is left to pay." else " Your order is fully paid."
+        return TextReply("${shop.business.name} has received ${money(amountMinor)} for your order. Thank you!$rest", ReplyTopic(orderId = order.id))
+    }
+
+    /**
+     * Phase I.7: the seller's nudge for a price the customer hasn't confirmed. Same buttons as [proposal], so a tap
+     * confirms through the bot; the total comes from the order.
+     */
+    fun followUp(order: OrderView): ButtonsReply = ButtonsReply(
+        "Hi! Your order from ${shop.business.name} is still waiting: ${order.lines.joinToString(", ") { line(it) }}, " +
+            "total ${money(order.totalMinor)}${if (order.deliveryByBus) " (plus the bus fare, paid on arrival)" else ""}. " +
+            "Would you like us to confirm it?",
+        listOf(
+            ReplyButton(ButtonPress.id(ButtonPress.Kind.CONFIRM, order.id), "Yes, confirm"),
+            ReplyButton(ButtonPress.id(ButtonPress.Kind.CHANGE, order.id), "Change something"),
+        ),
+        ReplyTopic(orderId = order.id),
+    )
+
     private fun line(l: OrderLineView): String =
         "${l.qty} × ${l.productName}" + listOfNotNull(l.colour, l.size?.let { "size $it" }).joinToString(", ").let { if (it.isEmpty()) "" else " ($it)" }
 

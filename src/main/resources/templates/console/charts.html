@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--
+  Phase I charts. Geometry comes from SvgCharts (Kotlin); these fragments only draw it. Sizes, positions and
+  shades are SVG attributes, never style="": the console's Content-Security-Policy forbids inline styles.
+-->
+
+<!-- Bars (people) with a line (orders) over days. -->
+<svg th:fragment="barLine(c, label)" class="chart" role="img" th:attr="viewBox=|0 0 ${c.width} ${c.height}|,aria-label=${label}"
+     preserveAspectRatio="xMidYMid meet">
+  <g class="grid">
+    <line th:each="t : ${c.ticks}" th:attr="x1=${c.plotLeft},x2=${c.plotRight},y1=${t.y},y2=${t.y}"/>
+  </g>
+  <g class="axis">
+    <text th:each="t : ${c.ticks}" text-anchor="end" th:attr="x=${c.plotLeft - 8},y=${t.y + 4}" th:text="${t.label}">0</text>
+  </g>
+  <rect th:each="b : ${c.bars}" class="bar" th:classappend="${b.highlight} ? '' : 'dim'" rx="3"
+        th:attr="x=${b.x},y=${b.y},width=${b.width},height=${b.height}"><title th:text="|${b.label}: ${b.value} people|"></title></rect>
+  <polyline class="line" th:if="${!c.linePoints.isEmpty()}" th:attr="points=${c.linePoints}"/>
+  <circle th:each="d : ${c.dots}" class="dot" r="3.5" th:attr="cx=${d.x},cy=${d.y}"><title th:text="|${d.value} orders|"></title></circle>
+  <g class="axis">
+    <text th:each="b : ${c.bars}" th:if="${b.showLabel}" text-anchor="middle" th:attr="x=${b.x + b.width / 2},y=${c.height - 10}" th:text="${b.label}">Mon</text>
+  </g>
+</svg>
+
+<!-- Horizontal bars: label and value above a track. -->
+<ul th:fragment="hbars(rows)" class="hbars">
+  <li th:each="r : ${rows}">
+    <div class="hbar-head"><span th:text="${r.label}">Label</span><span class="muted" th:text="${r.note != null ? r.note : r.value}">0</span></div>
+    <svg class="hbar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
+      <rect class="track" width="100" height="6"/>
+      <rect class="fill" height="6" th:attr="width=${r.percent}"/>
+    </svg>
+  </li>
+</ul>
+
+<!-- Weekday × two-hour heatmap. -->
+<svg th:fragment="heatmap(h, label)" class="heatmap" role="img" th:attr="viewBox=|0 0 ${h.width} ${h.height}|,aria-label=${label}">
+  <g class="axis">
+    <text th:each="c : ${h.colLabels}" text-anchor="middle" th:attr="x=${c.first},y=12" th:text="${c.second}">12a</text>
+    <text th:each="r : ${h.rowLabels}" th:attr="x=0,y=${r.y}" th:text="${r.label}">Mon</text>
+  </g>
+  <rect th:each="c : ${h.cells}" class="cell" rx="4" th:attr="x=${c.x},y=${c.y},width=${h.cellW},height=${h.cellH},fill-opacity=${c.opacity}">
+    <title th:text="${c.title}"></title>
+  </rect>
+</svg>
+
+<!-- A small trend line inside a KPI tile. -->
+<svg th:fragment="spark(points)" class="spark" viewBox="0 0 96 28" preserveAspectRatio="none" aria-hidden="true">
+  <polyline th:attr="points=${points}"/>
+</svg>
+
+</body>
+</html>

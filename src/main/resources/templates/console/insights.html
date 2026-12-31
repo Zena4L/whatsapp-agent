@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Insights · Order Assistant</title></head>
+<body>
+<section class="stack">
+  <div class="page-head wide">
+    <div class="row between">
+      <h1>Insights</h1>
+      <div class="row">
+      <a class="btn btn-secondary btn-sm" th:href="@{/console/exports/lost-demand.csv(period=${v.period.key})}">Download (CSV)</a>
+      <nav class="seg" aria-label="Period">
+        <a th:each="o : ${v.periods}" th:href="@{/console/insights(period=${o.key})}" th:text="${o.label}"
+           th:classappend="${o.active} ? 'on'" th:attr="aria-current=${o.active} ? 'page' : null">30 days</a>
+      </nav>
+      </div>
+    </div>
+    <p th:text="|Sales you could have made ${v.period.during}: what customers wanted and couldn't get, and prices still waiting for a yes.|">
+      Sales you could have made.</p>
+    <p class="small muted" th:if="${v.since != null}"
+       th:text="|Counted from ${#temporals.format(v.since, 'd MMM yyyy')}, when the assistant started keeping this.|"></p>
+  </div>
+
+  <div class="empty" th:if="${v.empty}">
+    <h3>Nothing lost in this period</h3>
+    <p>When customers ask for something sold out, something you don't sell or a place you don't deliver to, it shows here so you can restock or add it.</p>
+  </div>
+
+  <div class="card" id="carts">
+    <div class="card-head">
+      <div><h2>Prices waiting for a yes</h2>
+        <p th:text="|The bot sent these prices more than ${staleHours} hours ago and the customer hasn't confirmed (last 30 days).|">Waiting more than 2 hours.</p></div>
+      <span class="strong" th:if="${!v.carts.isEmpty()}" th:text="${v.cartsValue}">GHS 1350</span>
+    </div>
+    <ul class="cart-list" th:if="${!v.carts.isEmpty()}">
+      <li th:each="c : ${v.carts}" class="cart-row">
+        <span class="cart-main">
+          <a class="strong" th:href="@{/console/customers/{id}(id=${c.customerId})}" th:text="${c.customer}">Kofi Mensah</a>
+          <span class="small muted" th:text="${c.items}">1 × Air sneakers</span>
+        </span>
+        <span class="cart-money"><span class="strong" th:text="${c.total}">GHS 475</span>
+          <a class="small mono" th:href="@{/console/orders/{id}(id=${c.orderId})}" th:text="${c.ref}">#AB12CD</a></span>
+        <span class="cart-age small muted" th:text="|waiting ${c.waiting}|">waiting 5 h</span>
+        <span class="cart-action">
+          <form method="post" th:if="${c.canFollowUp}" th:action="@{/console/insights/carts/{id}/follow-up(id=${c.orderId})}">
+            <button class="btn btn-sm" th:classappend="${c.followedUp == null} ? 'btn-primary' : 'btn-secondary'" type="submit"
+                    th:text="${c.followedUp == null} ? 'Follow up' : 'Remind again'">Follow up</button>
+          </form>
+          <span class="small muted" th:if="${c.followedUp != null}" th:text="|Reminded ${c.followedUp}|">Reminded 2 Dec, 10:02</span>
+          <span class="small muted" th:if="${c.canFollowUp and c.followedUp == null}" th:text="|${c.windowLeft} left to message|">3 h left</span>
+          <span class="small muted" th:unless="${c.canFollowUp}">Last wrote over 24 h ago</span>
+        </span>
+      </li>
+    </ul>
+    <p class="small muted" th:if="${v.carts.isEmpty()}">No prices waiting. Every customer who got a price either confirmed or changed it.</p>
+    <p class="hint" th:if="${!v.carts.isEmpty()}">Follow up sends the price again with Yes / Change buttons. WhatsApp only allows it within 24 hours of the customer's last message.</p>
+  </div>
+
+  <div class="cols even">
+    <div class="card" id="stock">
+      <div class="card-head">
+        <div><h2>Sold out, still wanted</h2><p>People who asked for something you'd run out of.</p></div>
+        <a class="btn btn-secondary btn-sm" th:href="@{/console/catalog}">Restock</a>
+      </div>
+      <table class="t" th:if="${!v.stock.isEmpty()}">
+        <thead><tr><th>Item</th><th class="num">People</th><th class="num">Missed</th><th class="num">Last asked</th></tr></thead>
+        <tbody><tr th:each="d : ${v.stock}">
+          <td th:text="${d.label}">Air sneakers black, size 42</td><td class="num" th:text="${d.people}">3</td>
+          <td class="num" th:text="${d.missed != null ? d.missed : '–'}">GHS 1350</td><td class="num small muted" th:text="${d.lastAsked}">2 h ago</td>
+        </tr></tbody>
+      </table>
+      <p class="hint" th:if="${v.stockMissed != null}" th:text="|About ${v.stockMissed} if each person had bought one at today's price.|"></p>
+      <p class="small muted" th:if="${v.stock.isEmpty()}">Nobody asked for anything sold out.</p>
+    </div>
+
+    <div class="card" id="not-sold">
+      <div class="card-head">
+        <div><h2>Asked for, not on your list</h2><p>Things customers named that aren't in your catalog.</p></div>
+        <a class="btn btn-secondary btn-sm" th:href="@{/console/catalog}">Add product</a>
+      </div>
+      <table class="t" th:if="${!v.notSold.isEmpty()}">
+        <thead><tr><th>They asked for</th><th class="num">People</th><th class="num">Last asked</th></tr></thead>
+        <tbody><tr th:each="d : ${v.notSold}">
+          <td th:text="${d.label}">Jordan 4</td><td class="num" th:text="${d.people}">2</td><td class="num small muted" th:text="${d.lastAsked}">1 day ago</td>
+        </tr></tbody>
+      </table>
+      <p class="small muted" th:if="${v.notSold.isEmpty()}">Everything customers asked for is on your list.</p>
+    </div>
+
+    <div class="card" id="areas">
+      <div class="card-head">
+        <div><h2>Places you don't deliver to</h2><p>Where customers wanted delivery outside your areas.</p></div>
+        <a class="btn btn-secondary btn-sm" th:href="@{/console/catalog#areas}">Add area</a>
+      </div>
+      <table class="t" th:if="${!v.areas.isEmpty()}">
+        <thead><tr><th>Place</th><th class="num">People</th><th class="num">Last asked</th></tr></thead>
+        <tbody><tr th:each="d : ${v.areas}">
+          <td th:text="${d.label}">Tamale</td><td class="num" th:text="${d.people}">2</td><td class="num small muted" th:text="${d.lastAsked}">3 days ago</td>
+        </tr></tbody>
+      </table>
+      <p class="small muted" th:if="${v.areas.isEmpty()}">No one asked for a place you don't cover. Shops that send nationwide by bus never see this.</p>
+    </div>
+
+    <div class="card" id="handoffs">
+      <div class="card-head">
+        <div><h2>Why the bot handed over</h2><p th:text="${v.handoffTotal == 1} ? '1 chat passed to you.' : |${v.handoffTotal} chats passed to you.|">4 chats passed to you.</p></div>
+        <a class="btn btn-secondary btn-sm" th:href="@{/console/conversations(filter='needs')}">Open chats</a>
+      </div>
+      <ul th:if="${!v.handoffs.isEmpty()}" th:replace="~{console/charts :: hbars(${v.handoffs})}"></ul>
+      <p class="small muted" th:if="${v.handoffs.isEmpty()}">The bot didn't need you in this period.</p>
+    </div>
+  </div>
+</section>
+</body>
+</html>

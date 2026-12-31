@@ -34,6 +34,13 @@ app:
     encryption-key: ${APP_ENCRYPTION_KEY:}            # base64 of 32 bytes; encrypts sellers' WhatsApp tokens
     manual-connect-enabled: ${CONSOLE_MANUAL_CONNECT:true}  # dev/pilot: paste a phone number id + token
     meta-app-id: ${META_APP_ID:}                       # Embedded Signup; blank until we are a Tech Provider
+  insights:
+    stale-cart-after: 2h              # a price the customer hasn't confirmed after this is an abandoned cart (Phase I)
+  summary:                            # Phase I.9: the seller's daily WhatsApp summary (a template message)
+    enabled: ${SUMMARY_ENABLED:false} # keep false until Meta approves the template (a human step)
+    template-name: ${SUMMARY_TEMPLATE_NAME:daily_summary}
+    template-language: ${SUMMARY_TEMPLATE_LANGUAGE:en}
+    cron: "0 */10 * * * *"            # how often to look for shops whose hour has come
   dev:
     seed-phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
     seed-catalog: ${DEV_SEED_CATALOG:}   # e.g. eval/catalog.json: fills the dev shop if it has no products

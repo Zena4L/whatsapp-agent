@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Service
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.transaction.annotation.Transactional
+import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 import java.util.UUID
 
@@ -33,11 +34,20 @@ sealed interface ConfirmResult {
     data object NotFound : ConfirmResult
 }
 
+/** Who changed an order's status (order_event.actor). */
+enum class Actor { AGENT, CUSTOMER, SELLER, SYSTEM }
+
+sealed interface StatusChange {
+    data class Done(val from: OrderStatus, val order: OrderView) : StatusChange
+    data class NotAllowed(val current: OrderStatus) : StatusChange
+    data object NotFound : StatusChange
+}
+
 /** Orders: proposals (P3.4 proposeOrder) and confirmation with stock reservation (P3.4 confirmOrder). */
 @Service
 @Profile("!eval")
 @Transactional
-class OrderService(private val jdbc: JdbcClient) {
+class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMapper) {
 
     /**
      * Stores a proposal (status PENDING_CONFIRMATION) priced by [Pricing]. Any older pending proposal of this
@@ -48,12 +58,14 @@ class OrderService(private val jdbc: JdbcClient) {
     @PreAuthorize("hasAuthority('ORDER_PROPOSE') and @tenant.owns(#businessId)")
     fun propose(businessId: UUID, customerId: UUID, sourceMessageId: UUID, quote: Quote, deliveryTimeText: String?): OrderView {
         existingFor(sourceMessageId)?.let { return view(businessId, it)!! }
-        jdbc.sql(
+        val superseded = jdbc.sql(
             """
             UPDATE customer_order SET status = 'CANCELLED', updated_at = now()
             WHERE business_id = :b AND customer_id = :c AND status = 'PENDING_CONFIRMATION'
+            RETURNING id
             """.trimIndent(),
-        ).param("b", businessId).param("c", customerId).update()
+        ).param("b", businessId).param("c", customerId).query(UUID::class.java).list().filterNotNull()
+        superseded.forEach { event(businessId, it, OrderStatus.PENDING_CONFIRMATION, OrderStatus.CANCELLED, Actor.AGENT, "superseded") }
         val orderId = UUID.randomUUID()
         jdbc.sql(
             """
@@ -74,6 +86,7 @@ class OrderService(private val jdbc: JdbcClient) {
             ).param("id", UUID.randomUUID()).param("b", businessId).param("o", orderId)
                 .param("v", line.variant.id).param("q", line.qty).param("p", line.unitPriceMinor).update()
         }
+        event(businessId, orderId, null, OrderStatus.PENDING_CONFIRMATION, Actor.AGENT, null)
         return view(businessId, orderId)!!
     }
 
@@ -114,6 +127,7 @@ class OrderService(private val jdbc: JdbcClient) {
         }
         jdbc.sql("UPDATE customer_order SET status = 'CONFIRMED', updated_at = now() WHERE id = :o")
             .param("o", orderId).update()
+        event(businessId, orderId, OrderStatus.PENDING_CONFIRMATION, OrderStatus.CONFIRMED, Actor.CUSTOMER, null)
         return ConfirmResult.Confirmed(view(businessId, orderId)!!)
     }
 
@@ -126,18 +140,104 @@ class OrderService(private val jdbc: JdbcClient) {
     fun cancelConfirmedAndRelease(businessId: UUID, customerId: UUID): Int {
         val orderIds = jdbc.sql(
             "SELECT id FROM customer_order WHERE business_id = :b AND customer_id = :c AND status = 'CONFIRMED' FOR UPDATE",
-        ).param("b", businessId).param("c", customerId).query(UUID::class.java).list()
+        ).param("b", businessId).param("c", customerId).query(UUID::class.java).list().filterNotNull()
         for (orderId in orderIds) {
-            jdbc.sql(
-                """
-                UPDATE variant v SET reserved = GREATEST(v.reserved - s.qty, 0)
-                FROM (SELECT variant_id, SUM(qty) AS qty FROM order_item WHERE order_id = :o AND business_id = :b GROUP BY variant_id) s
-                WHERE v.id = s.variant_id
-                """.trimIndent(),
-            ).param("o", orderId).param("b", businessId).update()
+            releaseReserved(businessId, orderId)
             jdbc.sql("UPDATE customer_order SET status = 'CANCELLED', updated_at = now() WHERE id = :o").param("o", orderId).update()
+            event(businessId, orderId, OrderStatus.CONFIRMED, OrderStatus.CANCELLED, Actor.SYSTEM, "test chat")
         }
         return orderIds.size
+    }
+
+    /**
+     * Phase I.5, the seller moves an order on. Out for delivery: from confirmed (paid or not). Delivered: from
+     * confirmed or out for delivery; the reserved stock is then taken off the shelf (stock and reserved both drop).
+     */
+    @Transactional
+    @PreAuthorize("hasAuthority('ORDER_MANAGE') and @tenant.owns(#businessId)")
+    fun advance(businessId: UUID, orderId: UUID, to: OrderStatus, sellerUserId: UUID?): StatusChange {
+        val from = lockStatus(businessId, orderId) ?: return StatusChange.NotFound
+        val allowed = when (to) {
+            OrderStatus.OUT_FOR_DELIVERY -> from in setOf(OrderStatus.CONFIRMED, OrderStatus.PAID, OrderStatus.PART_PAID)
+            OrderStatus.DELIVERED -> from in setOf(OrderStatus.CONFIRMED, OrderStatus.PAID, OrderStatus.PART_PAID, OrderStatus.OUT_FOR_DELIVERY)
+            else -> false
+        }
+        if (!allowed) return StatusChange.NotAllowed(from)
+        if (to == OrderStatus.DELIVERED) {
+            jdbc.sql(
+                """
+                UPDATE variant v SET stock = GREATEST(v.stock - s.qty, 0), reserved = GREATEST(v.reserved - s.qty, 0)
+                FROM (SELECT variant_id, SUM(qty) AS qty FROM order_item WHERE order_id = :o AND business_id = :b GROUP BY variant_id) s
+                WHERE v.id = s.variant_id AND v.business_id = :b
+                """.trimIndent(),
+            ).param("o", orderId).param("b", businessId).update()
+        }
+        setStatus(orderId, to)
+        event(businessId, orderId, from, to, Actor.SELLER, null, sellerUserId)
+        return StatusChange.Done(from, view(businessId, orderId)!!)
+    }
+
+    /** Phase I.5: the seller cancels an order that isn't delivered yet; reserved stock goes back on sale. */
+    @Transactional
+    @PreAuthorize("hasAuthority('ORDER_MANAGE') and @tenant.owns(#businessId)")
+    fun cancelBySeller(businessId: UUID, orderId: UUID, reason: String?, sellerUserId: UUID?): StatusChange {
+        val from = lockStatus(businessId, orderId) ?: return StatusChange.NotFound
+        if (from == OrderStatus.DELIVERED || from == OrderStatus.CANCELLED) return StatusChange.NotAllowed(from)
+        if (from != OrderStatus.PENDING_CONFIRMATION) releaseReserved(businessId, orderId)
+        setStatus(orderId, OrderStatus.CANCELLED)
+        event(businessId, orderId, from, OrderStatus.CANCELLED, Actor.SELLER, reason?.trim()?.take(200)?.ifEmpty { null }, sellerUserId)
+        return StatusChange.Done(from, view(businessId, orderId)!!)
+    }
+
+    /**
+     * Phase I.5: money the seller says they received outside the app (cash, MoMo to their own number). Stored as a
+     * MANUAL payment; the order's status is not changed: "paid" is shown from the payments' total (Decision Log).
+     */
+    @Transactional
+    @PreAuthorize("hasAuthority('ORDER_MANAGE') and @tenant.owns(#businessId)")
+    fun recordManualPayment(businessId: UUID, orderId: UUID, amountMinor: Long, method: String, note: String?, sellerUserId: UUID?): Boolean {
+        require(amountMinor > 0) { "Amount must be positive" }
+        lockStatus(businessId, orderId) ?: return false
+        jdbc.sql(
+            """
+            INSERT INTO payment (id, business_id, order_id, provider, provider_ref, amount_minor, status, raw)
+            VALUES (:id, :b, :o, 'MANUAL', :ref, :amt, 'RECEIVED', CAST(:raw AS jsonb))
+            """.trimIndent(),
+        ).param("id", UUID.randomUUID()).param("b", businessId).param("o", orderId).param("ref", UUID.randomUUID().toString())
+            .param("amt", amountMinor)
+            .param("raw", mapper.writeValueAsString(
+                mapOf("method" to method, "note" to note?.take(200), "sellerUserId" to sellerUserId?.toString()),
+            )).update()
+        return true
+    }
+
+    private fun lockStatus(businessId: UUID, orderId: UUID): OrderStatus? =
+        jdbc.sql("SELECT status FROM customer_order WHERE id = :o AND business_id = :b FOR UPDATE")
+            .param("o", orderId).param("b", businessId).query(String::class.java).optional().orElse(null)
+            ?.let(OrderStatus::valueOf)
+
+    private fun setStatus(orderId: UUID, to: OrderStatus) {
+        jdbc.sql("UPDATE customer_order SET status = :s, updated_at = now() WHERE id = :o").param("s", to.name).param("o", orderId).update()
+    }
+
+    private fun releaseReserved(businessId: UUID, orderId: UUID) {
+        jdbc.sql(
+            """
+            UPDATE variant v SET reserved = GREATEST(v.reserved - s.qty, 0)
+            FROM (SELECT variant_id, SUM(qty) AS qty FROM order_item WHERE order_id = :o AND business_id = :b GROUP BY variant_id) s
+            WHERE v.id = s.variant_id
+            """.trimIndent(),
+        ).param("o", orderId).param("b", businessId).update()
+    }
+
+    private fun event(businessId: UUID, orderId: UUID, from: OrderStatus?, to: OrderStatus, actor: Actor, reason: String?, sellerUserId: UUID? = null) {
+        jdbc.sql(
+            """
+            INSERT INTO order_event (id, business_id, order_id, from_status, to_status, actor, reason, seller_user_id)
+            VALUES (:id, :b, :o, :f, :t, :a, :r, :s)
+            """.trimIndent(),
+        ).param("id", UUID.randomUUID()).param("b", businessId).param("o", orderId).param("f", from?.name)
+            .param("t", to.name).param("a", actor.name).param("r", reason).param("s", sellerUserId).update()
     }
 
     fun recentOrders(businessId: UUID, customerId: UUID, limit: Int = 3): List<OrderView> =

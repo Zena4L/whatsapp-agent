@@ -13,6 +13,7 @@ import com.embabel.chat.UserMessage
 import com.orderassistant.messaging.InboundContext
 import com.orderassistant.messaging.InboundMessageHandler
 import com.orderassistant.messaging.MessageLogRepository
+import com.orderassistant.messaging.botPaused
 import com.orderassistant.shop.OrderService
 import com.orderassistant.shop.ShopContext
 import com.orderassistant.shop.ShopRepository
@@ -41,6 +42,7 @@ class AgentRunner(
     private val client: WhatsAppClient,
     private val conversations: MessageLogConversationFactory,
     private val props: AgentProperties,
+    private val customers: com.orderassistant.messaging.CustomerRepository,
 ) : InboundMessageHandler {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -54,6 +56,11 @@ class AgentRunner(
      * console test chat (Phase S, S.5). Returns the replies that were sent.
      */
     fun runTurn(message: NormalizedMessage, context: InboundContext, sender: MessageSender): List<AssistantMessage> {
+        // Phase I.4: the seller took over this chat, so the bot stays quiet (the message is still logged and shown).
+        if (customers.botPaused(context.business.id, context.customer.id)) {
+            log.info("Bot paused for customer {}: message {} left for the seller", context.customer.id, message.waMessageId)
+            return emptyList()
+        }
         val shop = shops.load(context.business)
         val state = states.load(context.business.id, context.customer.id, props.draftMaxAge)
         val turn = Turn(

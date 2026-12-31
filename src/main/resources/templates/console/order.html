@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Order · Order Assistant</title></head>
+<body>
+<section class="stack">
+  <div class="page-head wide">
+    <a class="small" th:href="@{/console/orders}">← Orders</a>
+    <div class="row">
+      <h1 th:text="|Order ${ref}|">Order #AB12CD</h1>
+      <span class="badge" th:classappend="|status-${o.status}|" th:text="${statusLabel}">Confirmed</span>
+      <span class="badge" th:if="${payment != null}" th:classappend="${paymentTone}" th:text="${payment}">Unpaid</span>
+    </div>
+    <p th:text="|${o.customer} · placed ${placed}|">Kofi · placed 2 Dec</p>
+  </div>
+
+  <div class="cols">
+    <div class="stack">
+      <div class="card">
+        <h2>What they ordered</h2>
+        <table class="t">
+          <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Price</th></tr></thead>
+          <tbody>
+            <tr th:each="l : ${view.lines}">
+              <td><span th:text="${l.productName}">Air sneakers</span>
+                <span class="small muted" th:if="${l.colour != null or l.size != null}" th:text="|${l.colour != null ? l.colour : ''} ${l.size != null ? 'size ' + l.size : ''}|">black size 42</span></td>
+              <td class="num" th:text="${l.qty}">2</td>
+              <td class="num" th:text="${money.format(l.unitPriceMinor * l.qty)}">GHS 900</td>
+            </tr>
+            <tr><td colspan="2" th:text="${o.byBus} ? 'Delivery to the bus station' : 'Delivery'">Delivery</td><td class="num" th:text="${money.format(o.deliveryFeeMinor)}">GHS 20</td></tr>
+            <tr class="total"><td colspan="2">Total</td><td class="num" th:text="${money.format(o.totalMinor)}">GHS 920</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Delivery</h2>
+        <dl class="facts wide">
+          <dt>Customer said</dt><dd th:text="${o.deliveryLocation != null ? o.deliveryLocation : '–'}">Adum, Kumasi</dd>
+          <dt>Region</dt><dd th:text="${o.deliveryRegion != null ? o.deliveryRegion : '–'}">Ashanti</dd>
+          <dt>How</dt><dd th:text="${o.byBus} ? 'By bus: the customer pays the bus fare on arrival' : 'Your own delivery'">By bus</dd>
+          <th:block th:if="${o.deliveryTimeText != null}"><dt>When</dt><dd th:text="${o.deliveryTimeText}">Saturday</dd></th:block>
+        </dl>
+      </div>
+
+      <div class="card">
+        <h2>History</h2>
+        <ol class="timeline">
+          <li th:each="e : ${timeline}" th:classappend="${e.tone}">
+            <span class="timeline-dot" aria-hidden="true"></span>
+            <div><span class="strong" th:text="${e.label}">Confirmed</span> <span class="small muted" th:text="${e.when_}">2 Dec, 10:05</span>
+              <div class="small muted" th:if="${e.detail != null}" th:text="${e.detail}">by the customer</div></div>
+          </li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="stack">
+      <div class="card" th:if="${canSend or canDeliver or canCancel}">
+        <h2>Next step</h2>
+        <p class="hint" th:unless="${windowOpen}">The customer last wrote more than 24 hours ago, so WhatsApp won't let us message them about this change.</p>
+        <form method="post" th:if="${canSend}" th:action="@{/console/orders/{id}/out(id=${o.id})}" class="stack-sm">
+          <label class="tick"><input type="checkbox" name="notify" value="true" th:checked="${windowOpen}" th:disabled="${!windowOpen}"> Tell the customer it's on its way</label>
+          <button class="btn btn-primary btn-block" type="submit">Mark out for delivery</button>
+        </form>
+        <form method="post" th:if="${canDeliver}" th:action="@{/console/orders/{id}/delivered(id=${o.id})}" class="stack-sm">
+          <label class="tick"><input type="checkbox" name="notify" value="true" th:disabled="${!windowOpen}"> Thank the customer on WhatsApp</label>
+          <button class="btn btn-block" th:classappend="${canSend} ? 'btn-secondary' : 'btn-primary'" type="submit">Mark delivered</button>
+        </form>
+        <details th:if="${canCancel}" class="cancel-box">
+          <summary th:text="${o.status == 'PENDING_CONFIRMATION'} ? 'Withdraw this price' : 'Cancel this order'">Cancel this order</summary>
+          <form method="post" th:action="@{/console/orders/{id}/cancel(id=${o.id})}" class="stack-sm" data-confirm="Cancel this order? Reserved stock goes back on sale.">
+            <div class="field"><label for="reason">Reason (the customer sees it if you tell them)</label>
+              <input type="text" id="reason" name="reason" maxlength="200" placeholder="e.g. out of stock"></div>
+            <label class="tick"><input type="checkbox" name="notify" value="true" th:disabled="${!windowOpen}"> Tell the customer</label>
+            <button class="btn btn-danger" type="submit">Cancel order</button>
+          </form>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="row between"><h2>Payments</h2><span class="small muted" th:if="${o.paidMinor > 0}" th:text="|${money.format(o.paidMinor)} received|"></span></div>
+        <ul class="payments" th:if="${!payments.isEmpty()}">
+          <li th:each="p : ${payments}" class="row between">
+            <span><span class="strong" th:text="${money.format(p.amountMinor)}">GHS 450</span>
+              <span class="small muted" th:text="|${p.method != null ? p.method : p.provider}${p.note != null ? ' · ' + p.note : ''}|">MoMo</span></span>
+            <span class="small muted" th:text="${p.provider == 'MANUAL'} ? 'recorded by you' : ${p.status}">recorded</span>
+          </li>
+        </ul>
+        <p class="small muted" th:if="${payments.isEmpty()}">No payment recorded yet.</p>
+        <form method="post" th:if="${canPay}" th:action="@{/console/orders/{id}/payment(id=${o.id})}" class="stack-sm">
+          <p class="hint" th:text="|${left} left to pay. Record money you received outside the app (cash, MoMo to your number).|"></p>
+          <div class="fields">
+            <div class="field"><label for="amount">Amount</label>
+              <div class="input-prefix"><span th:text="${currency}">GHS</span><input type="text" id="amount" name="amount" inputmode="decimal" required></div></div>
+            <div class="field"><label for="method">How</label>
+              <select id="method" name="method"><option th:each="m : ${methods}" th:value="${m}" th:text="${m}">MoMo</option></select></div>
+            <div class="field wide"><label for="note">Note (optional)</label><input type="text" id="note" name="note" maxlength="200" placeholder="e.g. MoMo ref 1234"></div>
+          </div>
+          <label class="tick"><input type="checkbox" name="notify" value="true" th:disabled="${!windowOpen}"> Tell the customer we received it</label>
+          <button class="btn btn-secondary" type="submit">Record payment</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2 th:text="${o.customer}">Kofi Mensah</h2>
+        <p class="small muted" th:if="${o.phone != null}" th:text="|+${o.phone}|">+233…</p>
+        <div class="row">
+          <a class="btn btn-secondary btn-sm" th:href="@{/console/conversations/{id}(id=${o.customerId})}">Open chat</a>
+          <a class="btn btn-ghost btn-sm" th:href="@{/console/customers/{id}(id=${o.customerId})}">Customer</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</body>
+</html>

@@ -53,6 +53,24 @@ App dashboard → **App settings → Basic** → **App secret** → copy into `.
    - Verify token: the same `WHATSAPP_VERIFY_TOKEN`
 4. **Subscribe** to the `messages` webhook field.
 
+## 5. Daily summary template (Phase I.9, your step)
+
+The seller's evening summary is a business-initiated message, so WhatsApp only delivers it as an approved template.
+The app sends it only when `SUMMARY_ENABLED=true`; keep that `false` until the template below is approved.
+
+1. WhatsApp Manager → **Message templates** → **Create template**. Category **Utility**, name `daily_summary`
+   (or set `SUMMARY_TEMPLATE_NAME`), language **English** (`en`, or set `SUMMARY_TEMPLATE_LANGUAGE`).
+2. Body, exactly (the app fills the eight values; it is `DailySummary.TEMPLATE_BODY` in the code):
+
+   ```
+   {{1}} today ({{2}}): {{3}} messaged you and {{4}} confirmed, worth {{5}}. Still unpaid: {{6}}. To send out: {{7}}. {{8}}
+   ```
+
+   Sample values for review: `Ama's Closet`, `Thu 31 Dec`, `12 people`, `3 orders`, `GHS 1350`, `2 orders, GHS 925`,
+   `2 orders`, `Needs you: 2 chats waiting for you.`
+3. Once it shows **Active**, set `SUMMARY_ENABLED=true` and restart. Each seller turns it on in **Shop profile →
+   Daily summary** and picks the hour; it goes to the "talk to a person" phone on that page.
+
 ## Not now
 
 - Registering a real phone number, business verification, display-name approval: Phase 9 (P9.4).

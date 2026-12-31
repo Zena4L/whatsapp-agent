@@ -30,19 +30,13 @@ import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.servlet.mvc.support.RedirectAttributes
 import java.util.UUID
 
-/** Where the shop stands on the way to going live; drives the sidebar and the go-live checklist. */
-data class SetupStatus(val connected: Boolean, val profileDone: Boolean, val products: Long, val zones: Long, val deliverySet: Boolean, val tested: Boolean, val live: Boolean) {
-    val catalogDone: Boolean get() = products > 0 && deliverySet
-    val canGoLive: Boolean get() = connected && catalogDone && tested
-    val stepsDone: Int get() = listOf(connected, profileDone, catalogDone, tested).count { it }
-}
-
 /**
  * Phase S seller console: connect WhatsApp, shop profile, products and delivery, test chat and go live.
  * Server-rendered (Thymeleaf) with htmx for the live bits. Every read and write uses the signed-in seller's
  * business id, never one taken from the request.
  */
 @Controller
+@ConsolePage
 @Profile("!eval")
 @RequestMapping("/console")
 class ConsoleController(
@@ -53,22 +47,15 @@ class ConsoleController(
     private val cipher: TokenCipher,
     private val testChat: TestChatService,
     private val props: ConsoleProperties,
+    private val shell: ConsoleShell,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    @ModelAttribute
-    fun common(@AuthenticationPrincipal seller: SellerPrincipal?, model: Model) {
-        if (seller == null) return
-        val profile = admin.profile(seller.businessId)
-        model.addAttribute("seller", seller)
-        model.addAttribute("shopName", profile.name)
-        model.addAttribute("status", status(seller.businessId, profile))
-    }
-
     @GetMapping
     fun home(@AuthenticationPrincipal seller: SellerPrincipal): String {
-        val s = status(seller.businessId, admin.profile(seller.businessId))
+        val s = shell.status(seller.businessId)
         return when {
+            s.live -> "redirect:/console/overview"
             !s.connected && admin.profile(seller.businessId).connectRequestedAt == null -> "redirect:/console/connect"
             !s.profileDone -> "redirect:/console/profile"
             !s.catalogDone -> "redirect:/console/catalog"
@@ -133,7 +120,25 @@ class ConsoleController(
             ProfileForm(p.name, p.description.orEmpty(), p.policies.orEmpty(), p.country, p.languages.joinToString(", "), p.handoffPhone.orEmpty()),
         )
         model.addAttribute("greeting", greeting(business(seller), p.name))
+        summaryModel(seller, model)
         return "console/profile"
+    }
+
+    /** Phase I.9: the daily summary switch. */
+    @PostMapping("/profile/summary")
+    fun saveSummary(@AuthenticationPrincipal seller: SellerPrincipal, @RequestParam(required = false) enabled: Boolean?,
+                    @RequestParam(defaultValue = "20") hour: Int, flash: RedirectAttributes): String {
+        admin.updateSummary(seller.businessId, enabled == true, hour.coerceIn(0, 23))
+        flash.addFlashAttribute("notice", if (enabled == true) "Daily summary on, at ${"%02d".format(hour.coerceIn(0, 23))}:00." else "Daily summary off.")
+        return "redirect:/console/profile"
+    }
+
+    private fun summaryModel(seller: SellerPrincipal, model: Model) {
+        val (on, hour) = admin.summary(seller.businessId)
+        model.addAttribute("summaryOn", on)
+        model.addAttribute("summaryHour", hour)
+        model.addAttribute("hours", (6..23).toList())
+        model.addAttribute("hasPhone", !admin.profile(seller.businessId).handoffPhone.isNullOrBlank())
     }
 
     @PostMapping("/profile")
@@ -142,6 +147,7 @@ class ConsoleController(
             model.addAttribute("active", "profile")
             model.addAttribute("error", "Your shop needs a name.")
             model.addAttribute("greeting", greeting(business(seller), form.name))
+            summaryModel(seller, model)
             return "console/profile"
         }
         admin.updateProfile(seller.businessId, form)
@@ -311,7 +317,7 @@ class ConsoleController(
         model.addAttribute("said", said)
         model.addAttribute("replies", result.replies)
         model.addAttribute("testOrderConfirmed", result.testOrderConfirmed)
-        model.addAttribute("status", status(seller.businessId, admin.profile(seller.businessId)))
+        model.addAttribute("status", shell.status(seller.businessId))
         return "console/fragments :: turn"
     }
 
@@ -323,7 +329,7 @@ class ConsoleController(
 
     @PostMapping("/live")
     fun setLive(@AuthenticationPrincipal seller: SellerPrincipal, @RequestParam live: Boolean, flash: RedirectAttributes): String {
-        val s = status(seller.businessId, admin.profile(seller.businessId))
+        val s = shell.status(seller.businessId)
         if (live && !s.canGoLive) {
             flash.addFlashAttribute("error", "Finish the checklist first.")
         } else {
@@ -337,16 +343,6 @@ class ConsoleController(
     // ---- helpers ----
 
     private fun business(seller: SellerPrincipal): Business = checkNotNull(businesses.findById(seller.businessId)) { "Seller's business is gone" }
-
-    private fun status(businessId: UUID, p: ShopProfile) = SetupStatus(
-        connected = accounts.find(businessId) != null,
-        profileDone = !p.description.isNullOrBlank(),
-        products = admin.productCount(businessId),
-        zones = admin.zoneCount(businessId),
-        deliverySet = p.delivery.coverage == DeliveryCoverage.NATIONWIDE || admin.zoneCount(businessId) > 0,
-        tested = p.testOrderConfirmedAt != null,
-        live = p.agentEnabled,
-    )
 
     private fun greeting(business: Business, name: String): String =
         ReplyComposer(ShopContext(business.copy(name = name.trim().ifEmpty { "your shop" }), null, null, emptyList(), emptyList())).greet().content

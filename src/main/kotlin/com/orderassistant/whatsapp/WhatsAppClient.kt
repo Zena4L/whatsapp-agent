@@ -64,6 +64,10 @@ class WhatsAppClient(
         )
     }
 
+    override fun sendBodyTemplate(phoneNumberId: String, to: String, name: String, language: String, params: List<String>): String =
+        sendTemplate(phoneNumberId, to, name, language,
+            listOf(mapOf("type" to "body", "parameters" to params.map { mapOf("type" to "text", "text" to it) })))
+
     override fun sendList(phoneNumberId: String, to: String, body: String, buttonLabel: String, sections: List<ListSection>): String {
         require(sections.sumOf { it.rows.size } in 1..10) { "WhatsApp lists allow 1-10 rows" }
         return sendMessage(

@@ -35,9 +35,10 @@ docker compose up -d                     # Postgres + pgvector on localhost:5434
 ./scripts/dev-chat-app.sh                # app for local chat testing (agent on, fake Graph API); then:
 python3 scripts/dev-chat.py              # chat as a customer from the terminal (docs/MANUAL_TESTING.md)
 # seller console: http://localhost:8081/console (Thymeleaf + htmx, our own CSS in static/console/assets)
+python3 scripts/seed-insights-demo.py --email you@shop.test   # LOCAL only: 30 days of fake chats/orders for the shop pages (--clear removes them)
 ```
 
-Spring Boot does not read `.env` itself: `scripts/run-app.sh` sources it, or export the variables. The app needs `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` to accept webhooks (it warns at startup if they're missing). `WHATSAPP_ECHO_ENABLED=true` turns on the Gate 2 echo reply; `AGENT_ENABLED=true` replies with the Embabel agent instead (Phase 3), and `DEV_SEED_CATALOG=eval/catalog.json` fills the dev shop with sample products.
+Spring Boot does not read `.env` itself: `scripts/run-app.sh` sources it, or export the variables. The app needs `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` to accept webhooks (it warns at startup if they're missing). `WHATSAPP_ECHO_ENABLED=true` turns on the Gate 2 echo reply; `AGENT_ENABLED=true` replies with the Embabel agent instead (Phase 3), and `DEV_SEED_CATALOG=eval/catalog.json` fills the dev shop with sample products. `SUMMARY_ENABLED=true` turns on the sellers' daily WhatsApp summary; keep it false until Meta approves the template (docs/META_SETUP.md section 5).
 
 Code that needs the database must be `@Profile("!eval")`: the eval profile runs without a database.
 
@@ -52,4 +53,5 @@ Local ports: app 8081, Postgres 5434 (8080 and 5433 are used by another project 
 - The LLM reports what the customer *said*; code maps it to catalog values (`CatalogResolver`). Don't ask the LLM to convert sizes or look up facts.
 - Delivery fees come from the shop's rules via `delivery/DeliveryResolver` (the shop's own areas, then by bus for a nationwide shop: bus-station fee on the order, bus fare paid on arrival); places come from the bundled Ghana list (`resources/geo/`, rebuilt with `scripts/build-gh-places.py`). No geocoding API at runtime.
 - Agent: routing is decided in `agent/Router.kt` (pure code); actions in `ShopActions` stay thin and return result objects, never Unit. Customer-facing prices, totals and statuses are written in `ReplyComposer`, never by the LLM.
+- Shop pages (Phase I: `insights/`, `inbox/`, `orders/`, `customers/`, `exports/`): reads are plain SQL behind `@PreAuthorize(... and @tenant.owns(#businessId))`, never showing test-chat customers; page wording is pure code (`*View`/`*Page` objects) so it can be unit-tested; anything sent to a customer is written by `ReplyComposer` and only inside the 24-hour window. Cross-shop queries only in the files `PlatformAccessTest` lists.
 - Tests: unit-test Embabel actions with `FakeOperationContext` (see the skill's `references/testing.md`); integration tests use recorded webhook fixtures; agent flows extend `EmbabelMockitoIntegrationTest` (real planner, mocked LLM), see `AgentFlowIntegrationTest`.

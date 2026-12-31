@@ -75,7 +75,15 @@ class CustomerRepository(private val jdbc: JdbcClient) {
                     rs.getString("wa_user_id"), rs.getString("phone"), rs.getString("display_name"),
                 )
             }.single()
+
+    fun pausedUntil(businessId: UUID, customerId: UUID): Instant? =
+        jdbc.sql("SELECT bot_paused_until FROM customer WHERE id = :c AND business_id = :b")
+            .param("c", customerId).param("b", businessId)
+            .query { rs, _ -> rs.getTimestamp("bot_paused_until")?.toInstant() }.optional().orElse(null)
 }
+
+/** Phase I.4: true while the seller has taken over this customer's chat. */
+fun CustomerRepository.botPaused(businessId: UUID, customerId: UUID): Boolean = pausedUntil(businessId, customerId)?.isAfter(Instant.now()) == true
 
 data class LoggedMessage(val id: UUID, val handled: Boolean)
 
@@ -132,15 +140,18 @@ class MessageLogRepository(private val jdbc: JdbcClient) {
     fun recordOutbound(
         businessId: UUID, customerId: UUID?, waMessageId: String?, modality: String, text: String?, replyTo: String?,
         productId: UUID? = null, orderId: UUID? = null,
+        /** AGENT (the bot), SELLER (typed in the console) or SYSTEM. */
+        sentBy: String = "AGENT", sellerUserId: UUID? = null,
     ) {
         jdbc.sql(
             """
-            INSERT INTO message_log (id, business_id, customer_id, direction, wa_message_id, modality, text, reply_to_wa_message_id, product_id, order_id)
-            VALUES (:id, :b, :c, :d, :w, :m, :t, :r, :p, :o)
+            INSERT INTO message_log (id, business_id, customer_id, direction, wa_message_id, modality, text, reply_to_wa_message_id,
+                                     product_id, order_id, sent_by, seller_user_id)
+            VALUES (:id, :b, :c, :d, :w, :m, :t, :r, :p, :o, :by, :seller)
             """.trimIndent(),
         ).param("id", UUID.randomUUID()).param("b", businessId).param("c", customerId).param("d", Direction.OUT.name)
             .param("w", waMessageId).param("m", modality).param("t", text).param("r", replyTo)
-            .param("p", productId).param("o", orderId).update()
+            .param("p", productId).param("o", orderId).param("by", sentBy).param("seller", sellerUserId).update()
     }
 
     /** P3.5: the product one of our own messages was about, looked up by its wamid ("this one" replies). */

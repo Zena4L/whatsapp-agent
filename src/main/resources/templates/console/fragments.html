@@ -41,8 +41,22 @@
   <div th:replace="~{console/fragments :: steps(oob=true)}"></div>
 </th:block>
 
+<!-- Phase I: the shop's own pages, above the setup steps. -->
+<nav th:fragment="shopnav" class="shop-nav" aria-label="Shop">
+  <div class="steps-title">Shop</div>
+  <ul class="navlist">
+    <li><a class="nav" th:href="@{/console/overview}" th:classappend="${active == 'overview'} ? 'active'" th:attr="aria-current=${active == 'overview'} ? 'page' : null">Overview</a></li>
+    <li><a class="nav" th:href="@{/console/conversations}" th:classappend="${active == 'conversations'} ? 'active'" th:attr="aria-current=${active == 'conversations'} ? 'page' : null">Conversations
+      <span class="count" th:if="${needsReply != null and needsReply > 0}" th:text="${needsReply}" th:attr="aria-label=|${needsReply} waiting for you|">3</span></a></li>
+    <li><a class="nav" th:href="@{/console/orders}" th:classappend="${active == 'orders'} ? 'active'" th:attr="aria-current=${active == 'orders'} ? 'page' : null">Orders</a></li>
+    <li><a class="nav" th:href="@{/console/customers}" th:classappend="${active == 'customers'} ? 'active'" th:attr="aria-current=${active == 'customers'} ? 'page' : null">Customers</a></li>
+    <li><a class="nav" th:href="@{/console/insights}" th:classappend="${active == 'insights'} ? 'active'" th:attr="aria-current=${active == 'insights'} ? 'page' : null">Insights</a></li>
+    <li class="mobile-only"><a class="nav" th:href="@{/console/profile}">Setup</a></li>
+  </ul>
+</nav>
+
 <div th:fragment="steps(oob)" id="steps" th:attr="hx-swap-oob=${oob} ? 'true' : null">
-    <div class="steps-title">Set up your assistant</div>
+    <div class="steps-title" th:text="${status.live} ? 'Setup' : 'Set up your assistant'">Set up your assistant</div>
     <nav aria-label="Setup steps">
       <ol class="steps">
         <li><a class="step" th:href="@{/console/connect}" th:classappend="${active == 'connect' ? 'active ' : ''} + ${status.connected ? 'done' : ''}"

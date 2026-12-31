@@ -87,6 +87,18 @@ class ShopAdminRepository(private val jdbc: JdbcClient) {
             .param("b", businessId).update()
     }
 
+    /** Phase I.9: the daily summary switch and the local hour it goes out. */
+    fun summary(businessId: UUID): Pair<Boolean, Int> =
+        jdbc.sql("SELECT summary_enabled, summary_hour FROM business WHERE id = :b").param("b", businessId)
+            .query { rs, _ -> rs.getBoolean("summary_enabled") to rs.getInt("summary_hour") }.single()
+
+    @PreAuthorize("hasAuthority('SHOP_EDIT') and @tenant.owns(#businessId)")
+    fun updateSummary(businessId: UUID, enabled: Boolean, hour: Int) {
+        require(hour in 0..23) { "hour must be 0-23" }
+        jdbc.sql("UPDATE business SET summary_enabled = :e, summary_hour = :h WHERE id = :b")
+            .param("e", enabled).param("h", hour).param("b", businessId).update()
+    }
+
     @PreAuthorize("hasAuthority('WHATSAPP_CONNECT') and @tenant.owns(#businessId)")
     fun requestConnect(businessId: UUID) {
         jdbc.sql("UPDATE business SET connect_requested_at = COALESCE(connect_requested_at, now()) WHERE id = :b").param("b", businessId).update()

@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Overview · Order Assistant</title></head>
+<body>
+<section class="stack">
+  <div class="page-head wide">
+    <div class="row between">
+      <h1>Overview</h1>
+      <nav class="seg" aria-label="Period">
+        <a th:each="o : ${v.periods}" th:href="@{/console/overview(period=${o.key})}" th:text="${o.label}"
+           th:classappend="${o.active} ? 'on'" th:attr="aria-current=${o.active} ? 'page' : null">7 days</a>
+      </nav>
+    </div>
+    <p th:text="|How your WhatsApp shop did ${v.period.during}, compared with the ${v.period.days == 1 ? 'day' : v.period.days + ' days'} before.|">
+      How your WhatsApp shop did in the last 7 days.</p>
+    <p class="small muted" th:if="${v.since != null}"
+       th:text="|What people asked about is counted from ${#temporals.format(v.since, 'd MMM yyyy')}, when this started.|"></p>
+  </div>
+
+  <div class="empty" th:if="${v.empty}">
+    <h3>No customer messages in this period yet</h3>
+    <p>Once customers message your WhatsApp number, you'll see who they are, what they asked and what they ordered here. Test chats aren't counted.</p>
+  </div>
+
+  <ul class="kpis">
+    <li class="kpi" th:each="t : ${v.tiles}">
+      <span class="kpi-label" th:text="${t.label}">People</span>
+      <div class="kpi-main">
+        <span class="kpi-value" th:text="${t.value}">0</span>
+        <span class="delta" th:if="${t.delta != null}" th:classappend="${t.tone}" th:text="${t.delta}">+5%</span>
+      </div>
+      <span class="kpi-note" th:text="${t.note}">note</span>
+      <th:block th:if="${!t.spark.isEmpty()}"><svg th:replace="~{console/charts :: spark(${t.spark})}"></svg></th:block>
+    </li>
+  </ul>
+
+  <div class="cols">
+    <div class="card">
+      <div class="card-head">
+        <div><h2>Chats and confirmed orders per day</h2>
+          <p><span class="key bar-key"></span>People who messaged <span class="key line-key"></span>Orders confirmed</p></div>
+      </div>
+      <svg th:replace="~{console/charts :: barLine(${v.daily}, 'People who messaged and orders confirmed per day')}"></svg>
+      <p class="small muted" th:if="${v.dailyNote != null}" th:text="${v.dailyNote}"></p>
+      <details class="small">
+        <summary>Show as a table</summary>
+        <table class="t">
+          <thead><tr><th>Day</th><th class="num">People</th><th class="num">Orders</th></tr></thead>
+          <tbody><tr th:each="i : ${#numbers.sequence(0, v.daily.bars.size() - 1)}">
+            <td th:text="${v.daily.bars[i].label}"></td><td class="num" th:text="${v.daily.bars[i].value}"></td><td class="num" th:text="${v.daily.dots[i].value}"></td>
+          </tr></tbody>
+        </table>
+      </details>
+    </div>
+
+    <div class="stack">
+      <div th:replace="~{console/overview :: attention}"></div>
+      <div class="card summary-card">
+        <div class="card-head"><div><h2>Today's summary</h2><p>So far today, in the words we send you.</p></div></div>
+        <p class="summary-text" th:text="${summary}">Ama's Closet today: …</p>
+        <p class="hint" th:text="${summaryStatus}"></p>
+      </div>
+    </div>
+  </div>
+
+  <div class="cols even">
+    <div class="card">
+      <div class="card-head"><div><h2>From chat to order</h2><p>Everyone who messaged, and how far they got.</p></div></div>
+      <ul th:replace="~{console/charts :: hbars(${v.funnel})}"></ul>
+      <p class="small muted" th:if="${v.funnelNote != null}">
+        <span th:text="${v.funnelNote}"></span>
+        <a th:if="${v.funnelFollowUp}" th:href="@{/console/insights#carts}">Follow them up</a>
+      </p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div><h2>What people messaged about</h2></div></div>
+      <table class="t" th:if="${!v.intents.isEmpty()}">
+        <thead><tr><th>Reason</th><th class="num">Messages</th><th class="num">Share</th></tr></thead>
+        <tbody><tr th:each="r : ${v.intents}"><td th:text="${r.label}"></td><td class="num" th:text="${r.count}"></td><td class="num" th:text="|${r.share}%|"></td></tr></tbody>
+      </table>
+      <p class="muted small" th:if="${v.intents.isEmpty()}">Nothing yet in this period.</p>
+      <p class="small muted" th:if="${v.voiceNote != null}" th:text="${v.voiceNote}"></p>
+    </div>
+  </div>
+
+  <div class="cols even">
+    <div class="card">
+      <div class="card-head"><div><h2>When customers message</h2><p>Messages by day and time, in your time zone.</p></div></div>
+      <div class="scroll-x"><svg th:replace="~{console/charts :: heatmap(${v.heatmap}, 'Messages by weekday and time of day')}"></svg></div>
+      <div class="row small muted"><span>Fewer</span><span class="scale" aria-hidden="true"></span><span>More</span></div>
+      <p class="small muted" th:if="${v.peakNote != null}" th:text="${v.peakNote}"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div><h2>Where orders went</h2><p>Confirmed orders by region.</p></div></div>
+      <ul th:if="${!v.regions.isEmpty()}" th:replace="~{console/charts :: hbars(${v.regions})}"></ul>
+      <p class="muted small" th:if="${v.regions.isEmpty()}">No confirmed orders in this period.</p>
+      <p class="small muted" th:if="${v.regionNote != null}" th:text="${v.regionNote}"></p>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div><h2>Top products</h2><p>What people asked about, next to what they ordered.</p></div>
+      <a class="btn btn-ghost btn-sm" th:href="@{/console/catalog}">All products</a>
+    </div>
+    <div class="scroll-x" th:if="${!v.products.isEmpty()}">
+      <table class="t">
+        <thead><tr><th>Product</th><th class="num">People asking</th><th class="num">Ordered</th><th class="num">Revenue</th></tr></thead>
+        <tbody><tr th:each="p : ${v.products}"><td th:text="${p.name}"></td><td class="num" th:text="${p.askedBy}"></td>
+          <td class="num" th:text="${p.ordered}"></td><td class="num" th:text="${p.revenue}"></td></tr></tbody>
+      </table>
+    </div>
+    <p class="muted small" th:if="${v.products.isEmpty()}">No products asked about or ordered in this period.</p>
+  </div>
+</section>
+
+<!-- Polled every 30 s; also rendered on its own by /console/overview/attention. -->
+<div th:fragment="attention" id="attention" class="card attention" hx-get="/console/overview/attention" hx-trigger="every 30s" hx-swap="outerHTML">
+  <div class="card-head"><div><h2>Needs your attention</h2><p>Right now, whatever the period.</p></div></div>
+  <ul class="alerts">
+    <li th:each="a : ${attention}" th:classappend="${a.tone}">
+      <a th:href="${a.href}">
+        <span class="alert-count" th:text="${a.count}">0</span>
+        <span class="alert-text"><span class="alert-label" th:text="${a.label}">Label</span>
+          <span class="alert-detail" th:if="${a.detail != null}" th:text="${a.detail}">detail</span></span>
+      </a>
+    </li>
+  </ul>
+</div>
+</body>
+</html>

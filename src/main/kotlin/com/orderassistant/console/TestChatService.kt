@@ -39,6 +39,9 @@ class CaptureSender : MessageSender {
     override fun sendList(phoneNumberId: String, to: String, body: String, buttonLabel: String, sections: List<ListSection>): String {
         captured += CapturedReply(body, listLabel = buttonLabel, sections = sections); return id()
     }
+    override fun sendBodyTemplate(phoneNumberId: String, to: String, name: String, language: String, params: List<String>): String {
+        captured += CapturedReply("[template $name] ${params.joinToString(" | ")}"); return id()
+    }
 }
 
 /**

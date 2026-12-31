@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Customers · Order Assistant</title></head>
+<body>
+<section class="stack">
+  <div class="page-head wide">
+    <div class="row between">
+      <h1>Customers</h1>
+      <a class="btn btn-secondary btn-sm" th:href="@{/console/exports/customers.csv}">Download all (CSV)</a>
+    </div>
+    <p>Everyone who has messaged your shop on WhatsApp, newest conversation first. Tag them and keep notes only you can see.</p>
+  </div>
+
+  <form class="filters" method="get" th:action="@{/console/customers}" role="search">
+    <div class="field grow"><label for="q">Search</label>
+      <input type="search" id="q" name="q" th:value="${f.q}" placeholder="Name or number"></div>
+    <div class="field"><label for="kind">Show</label>
+      <select id="kind" name="kind">
+        <option th:each="k : ${kinds}" th:value="${k.key}" th:text="${k.label}" th:selected="${f.kind == k.key}">Everyone</option>
+      </select></div>
+    <div class="field"><label for="contact">Last contact</label>
+      <select id="contact" name="contact">
+        <option th:each="c : ${contacts}" th:value="${c.key}" th:text="${c.label}" th:selected="${f.contact == c.key}">Any time</option>
+      </select></div>
+    <div class="field" th:if="${!tags.isEmpty()}"><label for="tag">Tag</label>
+      <select id="tag" name="tag">
+        <option value="">Any tag</option>
+        <option th:each="t : ${tags}" th:value="${t}" th:text="${t}" th:selected="${f.tag == t}">VIP</option>
+      </select></div>
+    <button class="btn btn-secondary" type="submit">Filter</button>
+    <a class="btn btn-ghost" th:if="${filtered}" th:href="@{/console/customers}">Clear</a>
+  </form>
+
+  <p class="small muted" th:if="${!rows.isEmpty()}" th:text="${rows.size() == 1} ? '1 customer' : |${rows.size()} customers|">12 customers</p>
+
+  <ul class="cust-list" th:if="${!rows.isEmpty()}">
+    <li th:each="r : ${rows}">
+      <a class="cust-row" th:href="@{/console/customers/{id}(id=${r.id})}">
+        <span class="cust-who">
+          <span class="avatar" aria-hidden="true" th:text="${r.initials}">KM</span>
+          <span class="cust-name"><span class="strong" th:text="${r.name}">Kofi Mensah</span>
+            <span class="small muted" th:text="${r.phone != null} ? |+${r.phone}| : 'No number'">+233…</span></span>
+        </span>
+        <span class="cust-tags chips"><span class="chip" th:each="t : ${r.tags}" th:text="${t}">VIP</span></span>
+        <span class="cust-num"><span class="small muted">Last chat</span><span th:text="${r.lastContact}">2 h ago</span></span>
+        <span class="cust-num"><span class="small muted">Messages</span><span th:text="${r.messages}">14</span></span>
+        <span class="cust-num"><span class="small muted">Orders</span><span th:text="${r.orders}">2</span></span>
+        <span class="cust-num"><span class="small muted">Spent</span><span class="strong" th:text="${r.spent}">GHS 900</span></span>
+        <span class="cust-badge"><span class="badge" th:if="${r.badge != null}" th:classappend="${r.badgeTone}" th:text="${r.badge}">Repeat buyer</span></span>
+      </a>
+    </li>
+  </ul>
+  <div class="empty" th:if="${rows.isEmpty()}">
+    <h3 th:text="${filtered} ? 'No customers match' : 'No customers yet'">No customers yet</h3>
+    <p th:if="${filtered}">Try another filter, or clear them to see everyone.</p>
+    <p th:unless="${filtered}">People who message your WhatsApp number show here.</p>
+  </div>
+</section>
+</body>
+</html>

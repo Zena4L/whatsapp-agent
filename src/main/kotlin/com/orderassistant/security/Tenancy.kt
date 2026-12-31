@@ -23,10 +23,18 @@ object Authorities {
     const val ORDER_PROPOSE = "ORDER_PROPOSE"
     const val ORDER_CONFIRM = "ORDER_CONFIRM"
     const val HANDOFF_CREATE = "HANDOFF_CREATE"
+    /** Phase I: see insights, act on orders, edit customers' tags and notes, reply in a chat. */
+    const val INSIGHTS_VIEW = "INSIGHTS_VIEW"
+    const val ORDER_MANAGE = "ORDER_MANAGE"
+    const val CUSTOMER_EDIT = "CUSTOMER_EDIT"
+    const val CHAT_REPLY = "CHAT_REPLY"
     /** Phase 5: only the payment provider's signed webhook gets this. Nobody has it yet. */
     const val ORDER_MARK_PAID = "ORDER_MARK_PAID"
 
-    val SELLER = listOf("ROLE_SELLER", SHOP_EDIT, CATALOG_EDIT, SHOP_GO_LIVE, WHATSAPP_CONNECT, TEST_CHAT).map(::SimpleGrantedAuthority)
+    val SELLER = listOf(
+        "ROLE_SELLER", SHOP_EDIT, CATALOG_EDIT, SHOP_GO_LIVE, WHATSAPP_CONNECT, TEST_CHAT,
+        INSIGHTS_VIEW, ORDER_MANAGE, CUSTOMER_EDIT, CHAT_REPLY,
+    ).map(::SimpleGrantedAuthority)
     val AGENT = listOf("ROLE_AGENT", ORDER_PROPOSE, ORDER_CONFIRM, HANDOFF_CREATE).map(::SimpleGrantedAuthority)
     val SYSTEM = listOf("ROLE_SYSTEM").map(::SimpleGrantedAuthority)
 }

@@ -7,9 +7,14 @@
     if (token && header) e.detail.headers[header.content] = token.content;
   });
 
+  // Keep the newest message in view, unless the seller scrolled up to read (the inbox polls every 10 s).
+  var stick = true;
+  document.addEventListener('scroll', function (e) {
+    if (e.target && e.target.id === 'chat-log') stick = e.target.scrollHeight - e.target.scrollTop - e.target.clientHeight < 60;
+  }, true);
   function scrollChat() {
     var log = document.getElementById('chat-log');
-    if (log) log.scrollTop = log.scrollHeight;
+    if (log && stick) log.scrollTop = log.scrollHeight;
   }
 
   // Test chat: show the customer's message at once, clear the box, keep the newest message in view.
@@ -27,6 +32,7 @@
     log.insertBefore(bubble, typing);
     if (input) input.value = '';
     document.querySelectorAll('.quick button').forEach(function (b) { b.disabled = true; });
+    stick = true;
     scrollChat();
   });
   document.addEventListener('htmx:afterRequest', function (e) {

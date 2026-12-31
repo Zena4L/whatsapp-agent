@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Customer · Order Assistant</title></head>
+<body>
+<section class="stack">
+  <div class="page-head wide">
+    <a class="small" th:href="@{/console/customers}">← Customers</a>
+    <div class="row cust-head">
+      <span class="avatar avatar-lg" aria-hidden="true" th:text="${initials}">KM</span>
+      <div class="grow">
+        <div class="row"><h1 th:text="${c.name}">Kofi Mensah</h1>
+          <span class="badge" th:if="${badge != null}" th:classappend="${badgeTone}" th:text="${badge}">Repeat buyer</span></div>
+        <p th:text="|${c.phone != null ? '+' + c.phone : 'No number'} · first message ${firstSeen}|">+233… · first message 2 Dec</p>
+      </div>
+      <a class="btn btn-secondary" th:href="@{/console/conversations/{id}(id=${c.id})}">Open chat</a>
+    </div>
+  </div>
+
+  <div class="cust-stats">
+    <div class="card stat"><span class="small muted">Orders</span><span class="stat-value" th:text="${c.orders}">2</span></div>
+    <div class="card stat"><span class="small muted">Spent</span><span class="stat-value" th:text="${spent}">GHS 900</span></div>
+    <div class="card stat"><span class="small muted">Average order</span><span class="stat-value" th:text="${average}">GHS 450</span></div>
+    <div class="card stat"><span class="small muted">Messages</span><span class="stat-value" th:text="${stats.messages}">14</span>
+      <span class="small muted" th:if="${stats.voiceNotes > 0}" th:text="${stats.voiceNotes == 1} ? '1 voice note' : |${stats.voiceNotes} voice notes|">3 voice notes</span></div>
+  </div>
+
+  <div class="cols">
+    <div class="stack">
+      <div class="card">
+        <div class="row between"><h2>History</h2><span class="small muted" th:text="|Last contact ${lastContact}|">Last contact 2 h ago</span></div>
+        <ol class="history" th:if="${!history.isEmpty()}">
+          <th:block th:each="h : ${history}">
+            <li class="history-day" th:if="${h.day != null}" th:text="${h.day}">Today</li>
+            <li class="history-item" th:classappend="|${h.kind} ${h.tone}|">
+              <span class="history-time small muted" th:text="${h.time}">10:02</span>
+              <span class="history-mark" aria-hidden="true"></span>
+              <div class="history-body">
+                <a class="strong" th:if="${h.link != null}" th:href="${h.link}" th:text="${h.title}">Order #AB12CD · Confirmed</a>
+                <span class="strong" th:if="${h.link == null}" th:text="${h.title}">Wrote</span>
+                <div class="small" th:if="${h.text != null}" th:text="${h.text}">Do you have the black one?</div>
+              </div>
+            </li>
+          </th:block>
+        </ol>
+        <p class="small muted" th:if="${history.isEmpty()}">Nothing yet.</p>
+      </div>
+    </div>
+
+    <div class="stack">
+      <div class="card">
+        <h2>Tags</h2>
+        <form method="post" th:action="@{/console/customers/{id}/tags(id=${c.id})}" class="stack-sm">
+          <div class="field"><label for="tags">Separate tags with commas</label>
+            <input type="text" id="tags" name="tags" th:value="${tagsText}" maxlength="300" placeholder="e.g. VIP, wholesale, pays on delivery"></div>
+          <button class="btn btn-secondary btn-sm" type="submit">Save tags</button>
+        </form>
+        <div class="stack-sm" th:if="${!shopTags.isEmpty()}">
+          <span class="small muted">Tags you've used before</span>
+          <div class="chips">
+            <form method="post" th:each="t : ${shopTags}" th:action="@{/console/customers/{id}/tags/add(id=${c.id})}">
+              <input type="hidden" name="tag" th:value="${t}">
+              <button class="chip chip-add" type="submit" th:text="|+ ${t}|">+ VIP</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Notes</h2>
+        <form method="post" th:action="@{/console/customers/{id}/notes(id=${c.id})}" class="stack-sm">
+          <div class="field"><label for="text">Only you can see these</label>
+            <textarea id="text" name="text" maxlength="2000" rows="3" placeholder="e.g. Prefers delivery after 5 pm"></textarea></div>
+          <button class="btn btn-secondary btn-sm" type="submit">Add note</button>
+        </form>
+        <ul class="notes" th:if="${!notes.isEmpty()}">
+          <li th:each="n : ${notes}">
+            <p class="note-text" th:text="${n.text}">Prefers delivery after 5 pm</p>
+            <div class="row between">
+              <span class="small muted" th:text="${n.byline}">Ama · 2 Dec 2026, 10:02</span>
+              <form method="post" th:action="@{/console/customers/{id}/notes/{note}/delete(id=${c.id}, note=${n.id})}" data-confirm="Delete this note?">
+                <button class="btn btn-ghost btn-sm" type="submit">Delete</button>
+              </form>
+            </div>
+          </li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="row between"><h2>Orders</h2>
+          <span class="small muted" th:if="${stats.lastOrderAt != null}" th:text="|last ${lastOrder}|">last 2 Dec</span></div>
+        <ul class="mini-orders" th:if="${!orders.isEmpty()}">
+          <li th:each="o : ${orders}">
+            <a th:href="@{/console/orders/{id}(id=${o.id})}">
+              <span class="row between"><span class="strong" th:text="${o.total}">GHS 450</span>
+                <span class="badge" th:classappend="|status-${o.status}|" th:text="${o.label}">Confirmed</span></span>
+              <span class="small muted" th:text="|${o.date} · ${o.items}|">2 Dec · 1 × Air sneakers</span>
+            </a>
+          </li>
+        </ul>
+        <p class="small muted" th:if="${orders.isEmpty()}">No orders yet.</p>
+      </div>
+    </div>
+  </div>
+</section>
+</body>
+</html>

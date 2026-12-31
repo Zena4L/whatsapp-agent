@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Conversations · Order Assistant</title></head>
+<body>
+<section class="stack">
+  <div class="page-head wide" th:classappend="${selected != null} ? 'hide-mobile'">
+    <h1>Conversations</h1>
+    <p>Every WhatsApp chat with your shop. Take over any chat to reply yourself.</p>
+  </div>
+
+  <div class="inbox" th:classappend="${selected != null} ? 'has-chat'">
+    <!-- The list of chats -->
+    <div class="card inbox-list">
+      <form method="get" th:action="@{/console/conversations}" role="search">
+        <input type="hidden" name="filter" th:value="${filter}">
+        <label class="sr-only" for="q">Search chats</label>
+        <input type="search" id="q" name="q" th:value="${q}" placeholder="Search name or number">
+      </form>
+      <nav class="seg seg-sm" aria-label="Show">
+        <a th:href="@{/console/conversations(filter='needs',q=${q})}" th:classappend="${filter == 'needs'} ? 'on'" th:attr="aria-current=${filter == 'needs'} ? 'page' : null">
+          Needs reply <span class="count" th:if="${needsReply > 0}" th:text="${needsReply}">3</span></a>
+        <a th:href="@{/console/conversations(filter='bot',q=${q})}" th:classappend="${filter == 'bot'} ? 'on'" th:attr="aria-current=${filter == 'bot'} ? 'page' : null">Bot handling</a>
+        <a th:href="@{/console/conversations(filter='all',q=${q})}" th:classappend="${filter == 'all'} ? 'on'" th:attr="aria-current=${filter == 'all'} ? 'page' : null">All</a>
+      </nav>
+      <ul class="chats" th:if="${!rows.isEmpty()}">
+        <li th:each="r : ${rows}">
+          <a class="chat-row" th:classappend="${r.active} ? 'active'" th:attr="aria-current=${r.active} ? 'page' : null"
+             th:href="@{/console/conversations/{id}(id=${r.customerId},filter=${filter},q=${q})}">
+            <span class="avatar" aria-hidden="true" th:text="${r.initials}">KM</span>
+            <span class="chat-row-main">
+              <span class="chat-row-top"><span class="chat-row-name" th:text="${r.name}">Kofi Mensah</span><span class="chat-row-time" th:text="${r.time}">10:05</span></span>
+              <span class="chat-row-preview" th:text="${r.preview}">Can you do 850 for both?</span>
+              <span th:if="${r.tag != null}" class="badge" th:classappend="${r.tagTone}" th:text="${r.tag}">Asked for you</span>
+            </span>
+          </a>
+        </li>
+      </ul>
+      <div class="empty" th:if="${rows.isEmpty()}">
+        <p th:if="${filter == 'needs'}">Nothing is waiting for you. The bot is handling every chat.</p>
+        <p th:unless="${filter == 'needs'}">No chats here yet. Test chats aren't listed.</p>
+      </div>
+    </div>
+
+    <!-- No chat picked yet (desktop) -->
+    <div class="card chat-pane chat-placeholder" th:if="${selected == null}">
+      <div class="empty"><h3>Pick a chat</h3><p>Choose a customer on the left to read the chat, see what the bot understood and reply.</p></div>
+    </div>
+
+    <th:block th:if="${selected != null}">
+      <!-- The open chat -->
+      <div class="card chat-pane">
+        <div class="chat-top">
+          <a class="btn btn-ghost btn-sm show-mobile" th:href="@{/console/conversations(filter=${filter},q=${q})}">← Chats</a>
+          <span class="avatar" aria-hidden="true" th:text="${initials}">KM</span>
+          <div class="grow">
+            <h2 th:text="${customer.name}">Kofi Mensah</h2>
+            <p class="small muted" th:text="${customer.phone != null ? '+' + customer.phone : customer.waUserId}">+233…</p>
+          </div>
+          <form method="post" th:unless="${customer.paused}" th:action="@{/console/conversations/{id}/takeover(id=${customer.id})}">
+            <button class="btn btn-secondary btn-sm" type="submit">Take over</button>
+          </form>
+          <form method="post" th:if="${customer.paused}" th:action="@{/console/conversations/{id}/handback(id=${customer.id})}">
+            <button class="btn btn-secondary btn-sm" type="submit">Hand back to bot</button>
+          </form>
+        </div>
+
+        <div class="takeover" th:if="${customer.paused}" role="status">
+          <strong>You're handling this chat.</strong>
+          <span th:text="|The bot stays quiet for ${customer.name} until ${pausedUntil}, or until you hand it back.|">The bot is paused.</span>
+        </div>
+
+        <div th:fragment="log" id="chat-log" class="chat-log seller-view" aria-live="polite"
+             hx-trigger="every 10s" hx-swap="outerHTML" th:attr="hx-get=@{/console/conversations/{id}/log(id=${customer.id})}">
+          <th:block th:each="b : ${bubbles}">
+            <div class="day-sep" th:if="${b.day != null}"><span th:text="${b.day}">Today</span></div>
+            <div class="msg" th:classappend="${b.side}">
+              <div class="bubble" th:classappend="${b.side == 'customer'} ? 'in' : 'out'">
+                <span class="voice" th:if="${b.voice}">Voice note</span>
+                <span th:if="${b.voice and b.transcript != null}" class="transcript" th:text="|“${b.transcript}”|"></span>
+                <span th:if="${b.voice and b.transcript == null}" class="muted small">No transcript</span>
+                <span class="msg-text" th:if="${!b.voice}" th:text="${b.text}">Hello</span>
+              </div>
+              <div class="msg-meta">
+                <span th:text="${b.time}">10:02</span>
+                <span th:if="${b.side == 'bot'}"> · bot</span>
+                <span th:if="${b.side == 'seller'}"> · you</span>
+                <span th:if="${b.chip != null}"> · understood: <span class="understood" th:text="${b.chip}">order</span></span>
+              </div>
+            </div>
+          </th:block>
+          <p class="muted small" th:if="${bubbles.isEmpty()}">No messages yet.</p>
+        </div>
+
+        <form class="reply" method="post" th:if="${windowLeft != null}" th:action="@{/console/conversations/{id}/reply(id=${customer.id})}">
+          <label class="sr-only" for="reply-text">Your reply</label>
+          <textarea id="reply-text" name="text" rows="2" maxlength="4096" required placeholder="Write a reply"></textarea>
+          <div class="row between">
+            <span class="hint"><span th:text="${windowLeft}">23 h</span> left to reply freely (WhatsApp's 24-hour window).
+              <th:block th:unless="${customer.paused}">Sending takes the chat over from the bot.</th:block></span>
+            <button class="btn btn-primary" type="submit">Send</button>
+          </div>
+        </form>
+        <div class="reply closed" th:if="${windowLeft == null}">
+          <p class="hint">This customer last wrote more than 24 hours ago. WhatsApp only lets a shop write first with an approved template, so you can reply once they message again.</p>
+        </div>
+      </div>
+
+      <!-- About this customer -->
+      <div class="stack chat-side">
+        <div class="card" th:if="${customer.openHandoff != null}">
+          <h3>Why it came to you</h3>
+          <p th:text="${customer.openHandoff}">Asked for a discount.</p>
+          <p class="small muted">The bot never changes prices or promises anything it can't check.</p>
+          <form method="post" th:action="@{/console/conversations/{id}/resolve(id=${customer.id})}">
+            <button class="btn btn-secondary btn-sm" type="submit">Mark as resolved</button>
+          </form>
+        </div>
+        <div class="card">
+          <h3 th:text="${customer.name}">Kofi</h3>
+          <div class="chips" th:if="${!customer.tags.isEmpty()}"><span class="chip" th:each="t : ${customer.tags}" th:text="${t}">Repeat</span></div>
+          <dl class="facts">
+            <dt>Orders</dt><dd th:text="|${customer.orders} · ${spent}|">6</dd>
+            <dt>Customer since</dt><dd th:text="${since}">Nov</dd>
+          </dl>
+          <a class="btn btn-ghost btn-sm" th:href="@{/console/customers/{id}(id=${customer.id})}">Open customer</a>
+        </div>
+        <div class="card" th:if="${!orders.isEmpty()}">
+          <h3>Orders</h3>
+          <ul class="mini-orders">
+            <li th:each="o : ${orders}">
+              <a th:href="@{/console/orders/{id}(id=${o.id})}">
+                <span class="row between"><span class="badge" th:classappend="|status-${o.status}|" th:text="${o.label}">Confirmed</span><span class="small muted" th:text="${o.date}">2 Dec</span></span>
+                <span class="small" th:text="${o.items}">2 × Air Max</span>
+                <span class="small strong" th:text="${o.total}">GHS 920</span>
+              </a>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </th:block>
+  </div>
+</section>
+</body>
+</html>
