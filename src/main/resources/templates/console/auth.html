@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:fragment="page(title, content)">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title th:replace="${title}">Order Assistant</title>
+  <link rel="stylesheet" th:href="@{/console/assets/console.css}">
+</head>
+<body>
+<div class="auth">
+  <section class="auth-side">
+    <span class="brand"><span class="brand-mark" th:insert="~{console/icons :: chat}"></span>Order Assistant</span>
+    <div>
+      <h2>Your WhatsApp shop, answering customers while you sleep.</h2>
+      <ul>
+        <li>Understands orders in English, Twi and Pidgin</li>
+        <li>Prices and stock always come from your list</li>
+        <li>Try it yourself before any customer sees it</li>
+      </ul>
+    </div>
+    <p class="small">Uses the official WhatsApp Business Platform.</p>
+  </section>
+  <main class="auth-main">
+    <div class="auth-card">
+      <th:block th:replace="${content}"/>
+    </div>
+  </main>
+</div>
+</body>
+</html>

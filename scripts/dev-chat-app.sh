@@ -13,6 +13,7 @@ export WHATSAPP_PHONE_NUMBER_ID=DEV_PNID
 export WHATSAPP_GRAPH_API_VERSION=v0.0
 export AGENT_ENABLED="${AGENT_ENABLED:-true}"
 export DEV_SEED_CATALOG="${DEV_SEED_CATALOG:-eval/catalog.json}"
+export CONSOLE_MANUAL_CONNECT="${CONSOLE_MANUAL_CONNECT:-true}"   # seller console: connect a number by hand
 export LLM_CHEAPEST_MODEL="${LLM_CHEAPEST_MODEL:-gemma4-e4b-8k:latest}"
 export LLM_BEST_MODEL="${LLM_BEST_MODEL:-qwen3-8b-8k:latest}"
 export LISTENER_MODEL="${LISTENER_MODEL:-gemma4-e4b-8k:latest}"

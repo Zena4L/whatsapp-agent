@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Products &amp; delivery · Order Assistant</title></head>
+<body>
+<section>
+  <div class="page-head">
+    <h1>Products and delivery</h1>
+    <p>Prices, stock and delivery fees come only from this list. Stock goes down when a customer confirms an order.</p>
+  </div>
+  <div class="notice error" role="alert" th:if="${importErrors}">
+    Some rows were skipped:
+    <ul><li th:each="e : ${importErrors}" th:text="${e}"></li></ul>
+  </div>
+
+  <div class="cols">
+    <div class="stack">
+      <div class="card">
+        <div class="card-head">
+          <div><h2>Your products</h2><p th:text="|${shop.products.size()} on sale|">0 on sale</p></div>
+          <a class="btn btn-secondary btn-sm" th:href="@{/console/catalog}" th:if="${editing}">Add a new product</a>
+        </div>
+        <div class="empty" th:if="${shop.products.isEmpty()}">
+          <strong>No products yet</strong>
+          <span>Add your first one with the form, or import a spreadsheet.</span>
+        </div>
+        <ul class="products" th:unless="${shop.products.isEmpty()}">
+          <li class="product" th:each="p : ${shop.products}">
+            <div>
+              <div class="product-name" th:text="${p.name}">Name</div>
+              <div class="product-meta">
+                <span th:if="${!p.colours.isEmpty()}" th:text="|Colours: ${#strings.listJoin(p.colours, ', ')}|"></span>
+                <span th:if="${!p.sizes.isEmpty()}" th:text="|Sizes: ${#strings.listJoin(p.sizes, ', ')}|"></span>
+                <span th:text="|${p.available()} available|"></span>
+              </div>
+            </div>
+            <div class="product-price" th:text="${money.format(p.priceMinor)}">GHS 0</div>
+            <div class="chips">
+              <span class="chip" th:each="v : ${p.variants}" th:classappend="${v.available <= 0} ? 'out'"
+                    th:text="|${v.colour ?: ''}${v.colour != null and v.size != null ? ' ' : ''}${v.size ?: ''}${v.colour == null and v.size == null ? 'Stock' : ''}: ${v.available}|">M: 3</span>
+            </div>
+            <div class="product-actions">
+              <a class="btn btn-ghost btn-sm" th:href="@{/console/catalog(edit=${p.id})}">Edit</a>
+              <form class="inline" method="post" th:action="@{/console/products/{id}/delete(id=${p.id})}"
+                    th:attr="data-confirm=|Remove ${p.name}? Customers won't see it any more.|">
+                <button class="btn btn-danger btn-sm" type="submit">Remove</button>
+              </form>
+            </div>
+          </li>
+        </ul>
+      </div>
+
+      <div class="card" id="delivery">
+        <div class="card-head">
+          <div><h2>Delivery</h2><p>The assistant asks each buyer for their delivery address.</p></div>
+        </div>
+        <form method="post" th:action="@{/console/delivery}" class="stack">
+          <fieldset class="options">
+            <legend class="label">Where do you deliver?</legend>
+            <label class="option">
+              <input type="radio" name="coverage" value="NATIONWIDE" th:checked="${delivery.coverage.name() == 'NATIONWIDE'}">
+              <span><strong>Nationwide</strong>
+                <span class="hint">Outside your areas below, you send orders by bus. You charge a flat fee to take the parcel to the bus station; the buyer pays the bus or driver when it arrives.</span>
+                <span class="field fee-inline"><span class="label" id="station-fee-label">Fee to the bus station</span>
+                  <span class="input-prefix"><span th:text="${shop.business.currency}">GHS</span><input id="station-fee" aria-labelledby="station-fee-label" name="stationFee" type="text" inputmode="decimal" placeholder="0"
+                         th:value="${money.major(delivery.stationFeeMinor)}"></span></span></span>
+            </label>
+            <label class="option">
+              <input type="radio" name="coverage" value="SPECIFIC_LOCATIONS" th:checked="${delivery.coverage.name() == 'SPECIFIC_LOCATIONS'}">
+              <span><strong>Only specific locations</strong><span class="hint">Only the areas below. Buyers elsewhere are told where you deliver, or passed to you.</span></span>
+            </label>
+          </fieldset>
+          <div class="row"><button class="btn btn-secondary" type="submit">Save</button></div>
+        </form>
+      </div>
+
+      <div class="card" id="areas">
+        <div class="card-head">
+          <div><h2>Your delivery areas</h2>
+            <p th:if="${delivery.coverage.name() == 'NATIONWIDE'}">Optional. Places your own rider covers, with a fixed fee. Everywhere else goes by bus.</p>
+            <p th:unless="${delivery.coverage.name() == 'NATIONWIDE'}">The places you deliver to, each with its fee.</p></div>
+        </div>
+        <ul class="zones" th:unless="${shop.areas.isEmpty()}">
+          <li class="zone" th:each="z : ${shop.areas}">
+            <span><strong th:text="${z.name}">Osu</strong> <span class="muted" th:text="${money.format(z.feeMinor)}">GHS 20</span></span>
+            <form class="inline" method="post" th:action="@{/console/zones/{id}/delete(id=${z.id})}">
+              <button class="btn btn-danger btn-sm" type="submit" th:attr="aria-label=|Remove ${z.name}|">Remove</button>
+            </form>
+          </li>
+        </ul>
+        <p class="muted small" th:if="${shop.areas.isEmpty()}">No areas yet.</p>
+        <form class="zone-form" method="post" th:action="@{/console/zones}">
+          <div class="field"><label for="zone-name">Area</label><input id="zone-name" name="name" type="text" placeholder="e.g. East Legon" required></div>
+          <div class="field"><label for="zone-fee">Fee</label>
+            <div class="input-prefix"><span th:text="${shop.business.currency}">GHS</span><input id="zone-fee" name="fee" type="text" inputmode="decimal" placeholder="20" required></div></div>
+          <button class="btn btn-secondary" type="submit">Add area</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="stack">
+      <form class="card" method="post" th:action="@{/console/products}">
+        <div class="card-head">
+          <div>
+            <h2 th:text="${editing} ? |Edit ${editing.name}| : 'Add a product'">Add a product</h2>
+            <p th:unless="${editing}">Colours and sizes are optional. Every combination gets the same starting stock.</p>
+          </div>
+        </div>
+        <input type="hidden" name="id" th:if="${editing}" th:value="${editing.id}">
+        <div class="fields">
+          <div class="field wide"><label for="p-name">Name</label>
+            <input id="p-name" name="name" type="text" required th:value="${editing?.name}" placeholder="e.g. Air Max sneakers"></div>
+          <div class="field"><label for="p-price">Price</label>
+            <div class="input-prefix"><span th:text="${shop.business.currency}">GHS</span>
+              <input id="p-price" name="price" type="text" inputmode="decimal" required th:value="${editing != null ? money.major(editing.priceMinor) : ''}" placeholder="450"></div></div>
+          <div class="field"><label for="p-stock" th:text="${editing} ? 'Stock for new options' : 'Stock for each option'">Stock</label>
+            <input id="p-stock" name="stock" type="number" min="0" th:value="${editing} ? 0 : 5"></div>
+          <div class="field wide"><label for="p-colours">Colours <span class="muted">(optional)</span></label>
+            <input id="p-colours" name="colours" type="text" th:value="${editing != null ? #strings.listJoin(editing.colours, ', ') : ''}" placeholder="Black, White"></div>
+          <div class="field wide"><label for="p-sizes">Sizes <span class="muted">(optional)</span></label>
+            <input id="p-sizes" name="sizes" type="text" th:value="${editing != null ? #strings.listJoin(editing.sizes, ', ') : ''}" placeholder="40, 41, 42"></div>
+          <div class="field wide"><label for="p-aliases">Other names customers use <span class="muted">(optional)</span></label>
+            <input id="p-aliases" name="aliases" type="text" th:value="${editing != null ? #strings.listJoin(editing.aliases, ', ') : ''}" placeholder="airmax, nike"></div>
+        </div>
+        <div class="stack" th:if="${editing != null and !editing.variants.isEmpty()}">
+          <span class="label">Stock now</span>
+          <div class="variant-grid">
+            <label th:each="v : ${editing.variants}">
+              <span th:text="${v.colour == null and v.size == null} ? 'Stock' : |${v.colour ?: ''} ${v.size ?: ''}|">Black 41</span>
+              <input type="number" min="0" th:name="|stock_${v.id}|" th:value="${v.stock}">
+              <span class="reserved" th:if="${v.reserved > 0}" th:text="|${v.reserved} on confirmed orders|"></span>
+            </label>
+          </div>
+        </div>
+        <div class="row">
+          <button class="btn btn-primary" type="submit" th:text="${editing} ? 'Save changes' : 'Add product'">Add product</button>
+          <a class="btn btn-ghost" th:if="${editing}" th:href="@{/console/catalog}">Cancel</a>
+        </div>
+      </form>
+
+      <form class="card" method="post" enctype="multipart/form-data" th:action="@{/console/products/import}">
+        <div class="card-head">
+          <div><h2>Import a spreadsheet</h2><p>A CSV file with columns name, price, colours, sizes, stock. Products with the same name are updated.</p></div>
+        </div>
+        <input type="file" name="file" accept=".csv,text/csv" required aria-label="CSV file">
+        <div class="row">
+          <button class="btn btn-secondary" type="submit">Import</button>
+          <a th:href="@{/console/products/template.csv}" class="small">Download a template</a>
+        </div>
+      </form>
+
+      <div class="row"><a class="btn btn-primary" th:href="@{/console/test}">Next: test your assistant</a></div>
+    </div>
+  </div>
+</section>
+</body>
+</html>

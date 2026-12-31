@@ -1,5 +1,6 @@
 package com.orderassistant.agent
 
+import com.orderassistant.delivery.DeliveryRules
 import com.orderassistant.domain.Business
 import com.orderassistant.domain.Variant
 import com.orderassistant.intent.CustomerIntent
@@ -42,7 +43,8 @@ class RouterTest {
         assertEquals(Missing.Colour(0, "DRS"), route(order(RequestedItem("DRS", variant = "green", size = "M"))).missing)
         assertEquals(Missing.Size(0, "DRS"), route(order(RequestedItem("DRS", variant = "red"))).missing)
         assertEquals(Missing.Location, route(order(RequestedItem("DRS", variant = "red", size = "S"), location = null)).missing)
-        assertEquals(Missing.Location, route(order(RequestedItem("DRS", variant = "red", size = "S"), location = "Kumasi")).missing)
+        // This shop only delivers to its listed areas: another town is answered, not asked again.
+        assertEquals(Missing.NotServed("Kumasi, Ashanti"), route(order(RequestedItem("DRS", variant = "red", size = "S"), location = "Kumasi")).missing)
         // The second item is only asked about once the first is complete.
         assertEquals(Missing.Size(1, "DRS"), route(order(RequestedItem("DRS", variant = "red", size = "S"), RequestedItem("DRS", variant = "blue"))).missing)
     }
@@ -82,12 +84,36 @@ class RouterTest {
     }
 
     @Test
+    fun `nationwide shops price any town, and a shop with no delivery hands off`() {
+        val nationwide = shop.copy(delivery = DeliveryRules.NATIONWIDE)
+        val item = RequestedItem("DRS", variant = "red", size = "S")
+        assertEquals(Route.PROPOSE_ORDER, Router.route(order(item, location = "Takoradi"), 0.9, nationwide, RoutingFacts()).route)
+        assertEquals(Route.PROPOSE_ORDER, Router.route(order(item, location = "a village nobody knows"), 0.9, nationwide, RoutingFacts()).route)
+        assertEquals(Missing.Location, Router.route(order(item, location = null), 0.9, nationwide, RoutingFacts()).missing)
+
+        val nowhere = shop.copy(zones = emptyList())
+        val r = Router.route(order(item, location = "Osu"), 0.9, nowhere, RoutingFacts())
+        assertEquals(Route.HAND_OFF, r.route)
+    }
+
+    @Test
+    fun `a short place answer is taken without the LLM only when it is a known place`() {
+        val draft = order(RequestedItem("DRS", variant = "red", size = "S"), location = null)
+        val nationwide = shop.copy(delivery = DeliveryRules.NATIONWIDE)
+        assertEquals("Takoradi", Drafts.answerAsked(draft, Asked(Field.LOCATION), "Takoradi", nationwide)!!.deliveryLocation)
+        assertNull(Drafts.answerAsked(draft, Asked(Field.LOCATION), "make it blue", nationwide))
+        val address = "House 12, near the post office, Asafo, Kumasi"
+        assertEquals(address, Drafts.answerAsked(draft, Asked(Field.LOCATION), address, nationwide)!!.deliveryLocation, "full addresses fit")
+    }
+
+    @Test
     fun `list picks and short answers fill the draft`() {
         val draft = order(RequestedItem("DRS", variant = null, size = null), location = null)
         val withColour = Drafts.applyPick(draft, ListPick(Field.COLOUR, 0, "red"))
         assertEquals("red", withColour.items[0].variant)
         assertEquals("M", Drafts.answerAsked(withColour, Asked(Field.SIZE), "medium", shop)!!.items[0].size)
-        assertEquals("Madina", Drafts.answerAsked(withColour, Asked(Field.LOCATION), "madina junction.", shop)!!.deliveryLocation)
+        // The address is kept as written (the trailing full stop dropped); the area fee is found from it later.
+        assertEquals("madina junction", Drafts.answerAsked(withColour, Asked(Field.LOCATION), "madina junction.", shop)!!.deliveryLocation)
         assertNull(Drafts.answerAsked(withColour, Asked(Field.SIZE), "the one my sister had last week", shop))
     }
 

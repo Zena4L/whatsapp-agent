@@ -8,6 +8,7 @@ import com.embabel.agent.core.AgentPlatform
 import com.embabel.agent.core.AgentProcessStatusCode
 import com.embabel.agent.core.Identities
 import com.embabel.agent.core.ProcessOptions
+import com.embabel.chat.AssistantMessage
 import com.embabel.chat.UserMessage
 import com.orderassistant.messaging.InboundContext
 import com.orderassistant.messaging.InboundMessageHandler
@@ -15,6 +16,7 @@ import com.orderassistant.messaging.MessageLogRepository
 import com.orderassistant.shop.OrderService
 import com.orderassistant.shop.ShopContext
 import com.orderassistant.shop.ShopRepository
+import com.orderassistant.whatsapp.MessageSender
 import com.orderassistant.whatsapp.Modality
 import com.orderassistant.whatsapp.NormalizedMessage
 import com.orderassistant.whatsapp.WhatsAppClient
@@ -45,15 +47,21 @@ class AgentRunner(
     /** Built on first use: the platform must have loaded every action first. */
     private val agent: Agent by lazy { UtilityInvocation.on(platform).createPlatformAgent() }
 
-    override fun handle(message: NormalizedMessage, context: InboundContext) {
+    override fun handle(message: NormalizedMessage, context: InboundContext) { runTurn(message, context, client) }
+
+    /**
+     * Runs one turn and sends its replies through [sender]: WhatsApp for real customers, a capture for the
+     * console test chat (Phase S, S.5). Returns the replies that were sent.
+     */
+    fun runTurn(message: NormalizedMessage, context: InboundContext, sender: MessageSender): List<AssistantMessage> {
         val shop = shops.load(context.business)
         val state = states.load(context.business.id, context.customer.id, props.draftMaxAge)
         val turn = Turn(
             context.business, context.customer, message, context.messageLogId, shop, state,
             referredProductCode = referredProduct(message, shop),
         )
-        val outbox = WhatsAppOutbox(client, messages, turn)
-        val trigger = trigger(turn) ?: return
+        val outbox = WhatsAppOutbox(sender, messages, turn)
+        val trigger = trigger(turn, sender) ?: return emptyList()
 
         val conversationId = MessageLogConversationFactory.conversationId(context.business.id, context.customer.id)
         val conversation = conversations.load(conversationId, props.historyMessages) ?: conversations.create(conversationId)
@@ -77,20 +85,22 @@ class AgentRunner(
         }
         if (outbox.replies.isEmpty()) {
             log.error("No reply chosen for {} (process {} status {})", message.waMessageId, finished.id, finished.status)
-            return
+            return emptyList()
         }
+        val sent = outbox.replies
         outbox.flush()
+        return sent
     }
 
     /** What starts the turn. Null means nothing to answer (a reaction or an unsupported message type). */
-    private fun trigger(turn: Turn): Any? {
+    private fun trigger(turn: Turn, sender: MessageSender): Any? {
         val message = turn.message
         ButtonPress.parse(message.replyId)?.let { return it }
         val text = message.text?.trim()
         if (text.isNullOrEmpty()) {
             if (message.modality == Modality.VOICE_NOTE || message.modality == Modality.AUDIO) {
                 // Voice notes are understood from Phase 4. Until then, say so rather than ignore the customer.
-                WhatsAppOutbox(client, messages, turn).apply {
+                WhatsAppOutbox(sender, messages, turn).apply {
                     add(TextReply("Sorry, I can't listen to voice notes yet. Please type your order and I'll help right away."))
                     flush()
                 }

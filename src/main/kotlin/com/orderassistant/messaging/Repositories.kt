@@ -6,6 +6,8 @@ import com.orderassistant.domain.Direction
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Transactional
+import com.orderassistant.security.PlatformDb
 import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
@@ -13,40 +15,60 @@ import java.util.UUID
 
 @Repository
 @Profile("!eval")
-class BusinessRepository(private val jdbc: JdbcClient) {
+class BusinessRepository(private val jdbc: JdbcClient, private val platform: PlatformDb) {
 
-    fun findByPhoneNumberId(phoneNumberId: String): Business? =
-        jdbc.sql("SELECT id, name, whatsapp_phone_number_id, currency FROM business WHERE whatsapp_phone_number_id = :p")
+    /** Webhook routing: which shop owns this number. Cross-shop by nature, so it runs on the platform role. */
+    fun findByPhoneNumberId(phoneNumberId: String): Business? = platform.run {
+        jdbc.sql("SELECT $COLUMNS FROM business WHERE whatsapp_phone_number_id = :p")
             .param("p", phoneNumberId)
-            .query { rs, _ ->
-                Business(rs.getObject("id", UUID::class.java), rs.getString("name"), rs.getString("whatsapp_phone_number_id"), rs.getString("currency"))
-            }.optional().orElse(null)
+            .query { rs, _ -> map(rs) }.optional().orElse(null)
+    }
 
-    /** Creates the business for a phone number id if missing; returns it either way. */
-    fun ensure(name: String, phoneNumberId: String): Business {
-        jdbc.sql("INSERT INTO business (id, name, whatsapp_phone_number_id) VALUES (:id, :n, :p) ON CONFLICT (whatsapp_phone_number_id) DO NOTHING")
-            .param("id", UUID.randomUUID()).param("n", name).param("p", phoneNumberId).update()
-        return findByPhoneNumberId(phoneNumberId)!!
+    @Transactional(readOnly = true)
+    fun findById(id: UUID): Business? =
+        jdbc.sql("SELECT $COLUMNS FROM business WHERE id = :id").param("id", id)
+            .query { rs, _ -> map(rs) }.optional().orElse(null)
+
+    /** Creates the business for a phone number id if missing; returns it either way. Dev seed: live from the start. */
+    fun ensure(name: String, phoneNumberId: String): Business = platform.run {
+        jdbc.sql(
+            "INSERT INTO business (id, name, whatsapp_phone_number_id, agent_enabled) VALUES (:id, :n, :p, TRUE) ON CONFLICT (whatsapp_phone_number_id) DO NOTHING",
+        ).param("id", UUID.randomUUID()).param("n", name).param("p", phoneNumberId).update()
+        findByPhoneNumberId(phoneNumberId)!!
+    }
+
+    private companion object {
+        const val COLUMNS = "id, name, whatsapp_phone_number_id, currency, country, languages, agent_enabled"
+
+        fun map(rs: java.sql.ResultSet): Business {
+            @Suppress("UNCHECKED_CAST")
+            val languages = (rs.getArray("languages").array as Array<String>).toList()
+            return Business(
+                rs.getObject("id", UUID::class.java), rs.getString("name"), rs.getString("whatsapp_phone_number_id"),
+                rs.getString("currency"), rs.getString("country"), languages, rs.getBoolean("agent_enabled"),
+            )
+        }
     }
 }
 
 @Repository
 @Profile("!eval")
+@Transactional
 class CustomerRepository(private val jdbc: JdbcClient) {
 
     /** Finds or creates the customer; refreshes phone and display name when WhatsApp sends newer values. */
-    fun upsert(businessId: UUID, waUserId: String, phone: String?, displayName: String?): Customer =
+    fun upsert(businessId: UUID, waUserId: String, phone: String?, displayName: String?, isTest: Boolean = false): Customer =
         jdbc.sql(
             """
-            INSERT INTO customer (id, business_id, wa_user_id, phone, display_name)
-            VALUES (:id, :b, :u, :phone, :name)
+            INSERT INTO customer (id, business_id, wa_user_id, phone, display_name, is_test)
+            VALUES (:id, :b, :u, :phone, :name, :test)
             ON CONFLICT (business_id, wa_user_id) DO UPDATE
               SET phone = COALESCE(EXCLUDED.phone, customer.phone),
                   display_name = COALESCE(EXCLUDED.display_name, customer.display_name)
             RETURNING id, business_id, wa_user_id, phone, display_name
             """.trimIndent(),
         ).param("id", UUID.randomUUID()).param("b", businessId).param("u", waUserId)
-            .param("phone", phone).param("name", displayName)
+            .param("phone", phone).param("name", displayName).param("test", isTest)
             .query { rs, _ ->
                 Customer(
                     rs.getObject("id", UUID::class.java), rs.getObject("business_id", UUID::class.java),
@@ -59,6 +81,7 @@ data class LoggedMessage(val id: UUID, val handled: Boolean)
 
 @Repository
 @Profile("!eval")
+@Transactional
 class MessageLogRepository(private val jdbc: JdbcClient) {
 
     /**

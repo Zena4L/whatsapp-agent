@@ -11,7 +11,8 @@ then:
     python3 scripts/dev-chat.py
 
 Type a message and press Enter. When a reply has buttons or a list, its options are numbered:
-type the number to tap one. Commands: /new (become a new customer), /quit.
+type the number to tap one. Commands: /new (become a new customer), /quit,
+/pin LAT,LNG [name] (share a location pin, e.g. /pin 4.8982,-1.7603 Market Circle).
 Nothing here talks to Meta or to real numbers.
 """
 # Dev-only webhook signing secret; scripts/dev-chat-app.sh starts the app with the same value.
@@ -99,6 +100,20 @@ def collect(timeout, quiet):
         print(f"\n(no reply in {timeout:.0f}s: check the app terminal for errors)")
     return options
 
+def parse_pin(text):
+    """'/pin 4.89,-1.76 Market Circle' -> (4.89, -1.76, 'Market Circle'); None if it isn't a valid pin."""
+    if not text.startswith("/pin "):
+        return None
+    coords, _, name = text[5:].strip().partition(" ")
+    try:
+        lat, lng = (float(v) for v in coords.split(","))
+    except ValueError:
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        return None
+    return lat, lng, name.strip() or None
+
+
 def main():
     load_dotenv()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -121,7 +136,7 @@ def main():
     new_customer = lambda: f"2332000{random.randint(10000, 99999)}"
     customer = args.customer or new_customer()
     print(f"Fake Graph API on http://localhost:{args.graph_port} | app {args.app} | shop {args.phone_number_id} | you are {customer}")
-    print("Type a message. Numbers tap buttons/list rows. /new = new customer, /quit = exit.")
+    print("Type a message. Numbers tap buttons/list rows. /pin LAT,LNG [name] = send a location. /new = new customer, /quit = exit.")
 
     options = []
     while True:
@@ -138,7 +153,18 @@ def main():
             customer, options = new_customer(), []
             print(f"(you are now {customer})")
             continue
-        if text.isdigit() and options and 1 <= int(text) <= len(options):
+        pin = parse_pin(text)
+        if text.startswith("/pin") and pin is None:
+            print("(usage: /pin LAT,LNG [name], e.g. /pin 6.6885,-1.6244 Adum)")
+            continue
+        if pin is not None:
+            lat, lng, name = pin
+            location = {"latitude": lat, "longitude": lng}
+            if name:
+                location["name"] = name
+            message = {"type": "location", "location": location}
+            print(f"(shared location {lat},{lng}{' ' + name if name else ''})")
+        elif text.isdigit() and options and 1 <= int(text) <= len(options):
             opt_id, title, kind = options[int(text) - 1]
             if kind == "button":
                 message = {"type": "interactive", "interactive": {"type": "button_reply", "button_reply": {"id": opt_id, "title": title}}}

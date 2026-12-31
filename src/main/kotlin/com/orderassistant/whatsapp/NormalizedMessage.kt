@@ -1,8 +1,9 @@
 package com.orderassistant.whatsapp
 
+import com.orderassistant.delivery.Pin
 import java.time.Instant
 
-enum class Modality { TEXT, VOICE_NOTE, AUDIO, BUTTON_REPLY, LIST_REPLY, IMAGE, UNSUPPORTED }
+enum class Modality { TEXT, VOICE_NOTE, AUDIO, BUTTON_REPLY, LIST_REPLY, IMAGE, LOCATION, UNSUPPORTED }
 
 /**
  * Every inbound message, whatever its type, becomes one of these (core principle in PLAN.md),
@@ -30,6 +31,8 @@ data class NormalizedMessage(
     val replyToWaMessageId: String? = null,
     /** Catalog product the customer messaged from, if any. */
     val referredProductId: String? = null,
+    /** A shared location pin (P D.4). */
+    val location: Pin? = null,
     /** Original Meta message type, kept for logs. */
     val rawType: String?,
 )

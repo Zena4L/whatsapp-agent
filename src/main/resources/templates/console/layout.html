@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:fragment="page(title, content)">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false}'>
+  <meta name="_csrf" th:content="${_csrf.token}">
+  <meta name="_csrf_header" th:content="${_csrf.headerName}">
+  <title th:replace="${title}">Order Assistant</title>
+  <link rel="stylesheet" th:href="@{/console/assets/console.css}">
+  <script th:src="@{/webjars/htmx.org/2.0.4/dist/htmx.min.js}" defer></script>
+  <script th:src="@{/console/assets/console.js}" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" th:href="@{/console}">
+    <span class="brand-mark" th:insert="~{console/icons :: chat}"></span>
+    <span class="brand-text">Order Assistant</span>
+  </a>
+  <div class="who">
+    <span class="live-pill" th:classappend="${status.live} ? 'on'" th:text="${status.live} ? 'Live' : 'Not live'">Not live</span>
+    <span class="shop-name" th:text="${shopName}">Shop</span>
+    <span class="avatar" aria-hidden="true" th:text="${#strings.toUpperCase(#strings.substring(seller.displayName, 0, 1))}">A</span>
+    <form class="inline" method="post" th:action="@{/console/logout}"><button class="linklike" type="submit">Log out</button></form>
+  </div>
+</header>
+<div class="shell">
+  <aside>
+    <div th:replace="~{console/fragments :: steps(oob=false)}"></div>
+  </aside>
+  <main>
+    <div class="notice ok" role="status" th:if="${notice}" th:text="${notice}"></div>
+    <div class="notice error" role="alert" th:if="${error}" th:text="${error}"></div>
+    <th:block th:replace="${content}"/>
+  </main>
+</div>
+</body>
+</html>

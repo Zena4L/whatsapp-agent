@@ -48,7 +48,16 @@ data class WebhookMessage(
     val image: MediaBody? = null,
     val interactive: InteractiveBody? = null,
     val button: ButtonBody? = null,
+    val location: LocationBody? = null,
     val context: MessageContext? = null,
+)
+
+/** A shared location: a pin, optionally with the name and address of a place the customer picked. */
+data class LocationBody(
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val name: String? = null,
+    val address: String? = null,
 )
 
 data class TextBody(val body: String? = null)

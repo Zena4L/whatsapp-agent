@@ -7,6 +7,7 @@ import com.orderassistant.intent.RequestedItem
 import com.orderassistant.messaging.BusinessRepository
 import com.orderassistant.shop.ShopRepository
 import com.orderassistant.catalog.Catalog
+import com.orderassistant.console.TestChatService
 import com.orderassistant.whatsapp.FakeGraphApi
 import com.orderassistant.whatsapp.SignatureVerifier
 import com.orderassistant.whatsapp.WebhookProcessor
@@ -75,10 +76,11 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
     }
 
     @Autowired lateinit var mvc: MockMvc
-    @Autowired lateinit var jdbc: JdbcClient
+    private val jdbc: JdbcClient by lazy { com.orderassistant.ownerJdbc(postgres) }
     @Autowired lateinit var processor: WebhookProcessor
     @Autowired lateinit var businesses: BusinessRepository
     @Autowired lateinit var shops: ShopRepository
+    @Autowired lateinit var testChat: TestChatService
 
     private val signer = SignatureVerifier(SECRET)
     private val seq = AtomicInteger()
@@ -86,11 +88,16 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
     @BeforeEach
     fun reset() {
         jdbc.sql(
+            "UPDATE business SET agent_enabled = TRUE, test_order_confirmed_at = NULL, delivery_coverage = 'NATIONWIDE', station_fee_minor = 0",
+        ).update()
+        jdbc.sql(
             "TRUNCATE handoff, conversation_state, audio_asset, message_log, webhook_event, order_item, payment, customer_order, variant, product, delivery_zone, customer CASCADE",
         ).update()
         val business = businesses.ensure("Ama's Closet", "PHONE_NUMBER_ID")
         jdbc.sql("UPDATE business SET name = 'Ama''s Closet' WHERE id = :b").param("b", business.id).update()
-        shops.seedIfEmpty(business.id, Catalog.load(Path.of("eval/catalog.json")), 5, 2500, "Sample shop", "Pay by mobile money")
+        com.orderassistant.security.TenantContext.asSystem(business.id) {
+            shops.seedIfEmpty(business.id, Catalog.load(Path.of("eval/catalog.json")), 5, 2500, "Sample shop", "Pay by mobile money")
+        }
         graph.requests.clear()
         graph.default = { FakeGraphApi.Response(200, """{"messages":[{"id":"wamid.OUT${seq.incrementAndGet()}"}]}""") }
         clearInvocations(llmOperations)
@@ -148,7 +155,8 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         val proposal = lastReply()
         assertTrue(proposal.contains("\"type\":\"button\""), proposal)
         assertTrue(proposal.contains("2 × Air sneakers (black, size 42) — GHS 700"), proposal)
-        assertTrue(proposal.contains("Delivery to Madina (Saturday): GHS 25"), proposal)
+        assertTrue(proposal.contains("Deliver to: Madina (Saturday)"), proposal)
+        assertTrue(proposal.contains("Delivery: GHS 25"), proposal)
         assertTrue(proposal.contains("Total: GHS 725"), proposal)
         assertEquals(1, count("SELECT count(*) FROM customer_order WHERE status = 'PENDING_CONFIRMATION' AND total_minor = 72500"))
         assertEquals(0, count("SELECT coalesce(sum(reserved), 0) FROM variant"), "nothing reserved before confirmation")
@@ -188,8 +196,8 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
 
         text("medium")   // typed answer to the size question, read without the LLM
         reply = lastReply()
-        assertTrue(reply.contains("Where should we deliver to?"), reply)
-        assertTrue(reply.contains("Delivery GHS 25"), reply)
+        assertTrue(reply.contains("What's your delivery address?"), reply)
+        assertTrue(reply.contains("Madina (GHS 25)"), reply)
 
         text("East Legon")
         reply = lastReply()
@@ -197,6 +205,81 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         assertTrue(reply.contains("Total: GHS 285"), reply)
         verifyNoInteractions(llmOperations)
         assertEquals(4, replies().size, "colour, size, place, proposal")
+    }
+
+    // --- Phase D: nationwide delivery ---------------------------------------------------------------------
+
+    private fun sneakersTo(place: String?) = extractorReturns(
+        CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "42", 2)), place, null, emptyList(), 0.9),
+    )
+
+    private fun businessId(): UUID = jdbc.sql("SELECT id FROM business WHERE whatsapp_phone_number_id = 'PHONE_NUMBER_ID'").query(UUID::class.java).single()
+
+    @Test
+    fun `nationwide - an address outside the shop's areas goes by bus, with the station fee on the order (P D_8)`() {
+        jdbc.sql("UPDATE business SET station_fee_minor = 2000").update()
+        sneakersTo("Market Circle, near the Melcom, Takoradi")
+        text("2 black sneakers size 42, send to Market Circle, near the Melcom, Takoradi")
+
+        val proposal = lastReply()
+        assertTrue(proposal.contains("Deliver to: Market Circle, near the Melcom, Takoradi"), proposal)
+        assertTrue(proposal.contains("Sent by bus: GHS 20 to take it to the bus station"), proposal)
+        assertTrue(proposal.contains("Total: GHS 720"), proposal)
+        assertTrue(proposal.contains("You pay the bus or driver when it arrives"), proposal)
+        assertEquals(1, count(
+            "SELECT count(*) FROM customer_order WHERE delivery_by_bus AND delivery_fee_minor = 2000 AND total_minor = 72000 " +
+                "AND delivery_region = 'Western' AND delivery_location = 'Market Circle, near the Melcom, Takoradi'",
+        ))
+        tapButton(orderButtonId("confirm"))
+        assertTrue(lastReply().contains("(plus the bus fare, paid on arrival)"), lastReply())
+    }
+
+    @Test
+    fun `nationwide - an address in one of the shop's areas uses that area's fee`() {
+        sneakersTo("House 7, Madina zongo junction")
+        text("2 black sneakers 42 to House 7, Madina zongo junction")
+        val proposal = lastReply()
+        assertTrue(proposal.contains("Delivery: GHS 25"), proposal)
+        assertFalse(proposal.contains("bus"), proposal)
+    }
+
+    @Test
+    fun `the agent asks for the delivery address, and a location pin answers it without the LLM`() {
+        sneakersTo(null)
+        text("2 black sneakers size 42")
+        val ask = lastReply()
+        assertTrue(ask.contains("What's your delivery address?"), ask)
+        assertTrue(ask.contains("send your location"), ask)
+
+        clearInvocations(llmOperations)
+        send("""{${header("location")},"location":{"latitude":6.6885,"longitude":-1.6244,"name":"Adum","address":"Kumasi"}}""")
+        val proposal = lastReply()
+        assertTrue(proposal.contains("Deliver to: Adum, Kumasi (near "), proposal)
+        assertTrue(proposal.contains("Sent by bus: we take it to the bus station for free"), proposal)
+        verifyNoInteractions(llmOperations)
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE delivery_region = 'Ashanti' AND abs(delivery_lat - 6.6885) < 0.0001 AND abs(delivery_lng + 1.6244) < 0.0001"))
+    }
+
+    @Test
+    fun `specific locations - an address elsewhere is told where the shop delivers, and the seller takes over on the third try`() {
+        jdbc.sql("UPDATE business SET delivery_coverage = 'SPECIFIC_LOCATIONS'").update()
+        sneakersTo("Takoradi")
+        text("2 black sneakers 42 to Takoradi")
+        var reply = lastReply()
+        assertTrue(reply.contains("only delivers to"), reply)
+        assertTrue(reply.contains("Madina (GHS 25)"), reply)
+        assertTrue(reply.contains("can't deliver to Takoradi, Western"), reply)
+        assertEquals(0, count("SELECT count(*) FROM customer_order"))
+
+        text("Kumasi then")   // a short answer naming a known town: read without the LLM
+        reply = lastReply()
+        assertTrue(reply.contains("can't deliver to Kumasi, Ashanti"), reply)
+        assertEquals(0, count("SELECT count(*) FROM handoff"))
+
+        text("Tamale")        // the same question twice is enough: the seller takes over
+        reply = lastReply()
+        assertTrue(reply.contains("I've passed your message"), reply)
+        assertEquals(1, count("SELECT count(*) FROM handoff"))
     }
 
     @Test
@@ -274,7 +357,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         extractorReturns(CustomerIntent(IntentType.CHANGE_ORDER, listOf(RequestedItem("TSH-PLN", "tee", "black", "M", 2)), null, null, emptyList(), 0.9))
         text("make them black")
         assertTrue(lastReply().contains("2 × Plain t-shirt (black, size M)"), lastReply())
-        assertTrue(lastReply().contains("Delivery to Osu"), lastReply())
+        assertTrue(lastReply().contains("Deliver to: Osu"), lastReply())
         assertEquals(1, count("SELECT count(*) FROM customer_order WHERE status = 'PENDING_CONFIRMATION'"))
         assertEquals(1, count("SELECT count(*) FROM customer_order WHERE status = 'CANCELLED'"))
     }
@@ -311,5 +394,49 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
             """{"from":"15550001111","id":"wamid.CATALOG1","referred_product":{"catalog_id":"CAT","product_retailer_id":"RID-TOTE"}}""",
         )
         assertTrue(lastReply().contains("1 × Tote bag (black) — GHS"), lastReply())
+    }
+
+    @Test
+    fun `a shop that has not gone live gets no agent reply`() {
+        jdbc.sql("UPDATE business SET agent_enabled = FALSE").update()
+        text("pls 2 black sneakers size 42 to madina")
+        assertEquals(0, replies().size)
+        verifyNoInteractions(llmOperations)
+        assertEquals(0, count("SELECT count(*) FROM customer_order"))
+    }
+
+    @Test
+    fun `console test chat runs the real agent, sends nothing to WhatsApp, and gives a confirmed test order back`() {
+        val business = businesses.findByPhoneNumberId("PHONE_NUMBER_ID")!!
+        val seller = UUID.randomUUID()
+        com.orderassistant.asSeller(com.orderassistant.console.SellerPrincipal(seller, business.id, "s@shop.test", "Seller", null)) {
+            testChatFlow(business, seller)
+        }
+    }
+
+    private fun testChatFlow(business: com.orderassistant.domain.Business, seller: UUID) {
+        extractorReturns(
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", "black", "42", 2)), "madina", null, emptyList(), 0.9),
+        )
+        val first = testChat.send(business, seller, "2 black sneakers size 42 to madina")
+        val proposal = first.replies.single()
+        assertTrue(proposal.text.contains("Total: GHS 725"), proposal.text)
+        val confirm = proposal.buttons.first { it.id.startsWith("confirm:") }
+        assertFalse(first.testOrderConfirmed)
+
+        val second = testChat.send(business, seller, confirm.title, confirm.id)
+        assertTrue(second.replies.single().text.contains("Your order is confirmed"), second.replies.toString())
+        assertTrue(second.testOrderConfirmed)
+
+        assertEquals(0, replies().size, "nothing sent to WhatsApp")
+        assertEquals(0, count("SELECT coalesce(sum(reserved), 0) FROM variant"), "stock given back")
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE status = 'CANCELLED'"))
+        assertEquals(1, count("SELECT count(*) FROM customer WHERE is_test"))
+        assertEquals(1, count("SELECT count(*) FROM business WHERE test_order_confirmed_at IS NOT NULL"))
+        assertEquals(4, testChat.history(business.id, seller).size, "both messages and both replies are in the chat history")
+
+        // Start over: a fresh conversation, the old one set aside.
+        testChat.reset(business.id, seller)
+        assertEquals(0, testChat.history(business.id, seller).size)
     }
 }

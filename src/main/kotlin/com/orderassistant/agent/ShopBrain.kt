@@ -3,6 +3,8 @@ package com.orderassistant.agent
 import com.embabel.agent.api.common.Ai
 import com.embabel.chat.Conversation
 import com.embabel.common.ai.model.LlmOptions
+import com.orderassistant.delivery.DeliveryChoice
+import com.orderassistant.delivery.DeliveryResolver
 import com.orderassistant.intent.CatalogResolver
 import com.orderassistant.intent.ConfidenceScorer
 import com.orderassistant.intent.CustomerIntent
@@ -28,9 +30,35 @@ class ShopBrain(
     private val extractor = IntentExtractor(LlmOptions.withLlmForRole(props.extractorRole))
     private val resolver = CatalogResolver()
     private val scorer = ConfidenceScorer()
+    private val delivery = DeliveryResolver()
 
-    /** P3.4 extractIntent: understands one message and routes it. At most two LLM calls (one retry with thinking). */
+    /**
+     * P3.4 extractIntent: understands one message and routes it. At most two LLM calls (one retry with thinking).
+     * A location pin (P D.4) fills in the delivery place without the LLM. The same question is never asked a third
+     * time in a row: the seller takes over instead.
+     */
     fun understand(turn: Turn, ai: Ai): TurnAnalysis {
+        val pin = turn.message.location
+        val analysis = if (pin != null) fromPin(turn, pin) else readMessage(turn, ai)
+        // Keep the pin only while the order's place is still the one the pin gave.
+        val keptPin = (pin ?: turn.state.pin)?.takeIf { analysis.intent.deliveryLocation == delivery.describePin(it) }
+        val asked = turn.state.asked
+        if (analysis.route == Route.CLARIFY && analysis.missing != null && asked != null && asked.times >= MAX_SAME_QUESTION &&
+            ReplyComposer(turn.shop).clarify(analysis.missing).asked?.sameQuestion(asked) == true
+        ) {
+            log.info("Asked {} {} times for {}; handing off", asked.field, asked.times, turn.message.waMessageId)
+            return analysis.copy(route = Route.HAND_OFF, missing = null, handOffReason = "Asked for the ${asked.field.name.lowercase()} twice", pin = keptPin)
+        }
+        return analysis.copy(pin = keptPin)
+    }
+
+    private fun fromPin(turn: Turn, pin: com.orderassistant.delivery.Pin): TurnAnalysis {
+        val draft = (turn.state.draft ?: CustomerIntent(IntentType.PLACE_ORDER)).copy(deliveryLocation = delivery.describePin(pin))
+        val intent = if (draft.intent in setOf(IntentType.PLACE_ORDER, IntentType.CHANGE_ORDER)) draft else draft.copy(intent = IntentType.PLACE_ORDER)
+        return Router.route(intent, 1.0, turn.shop, routingFacts(turn, ""))
+    }
+
+    private fun readMessage(turn: Turn, ai: Ai): TurnAnalysis {
         val shop = turn.shop
         val text = turn.message.text.orEmpty()
         val state = turn.state
@@ -74,18 +102,22 @@ class ShopBrain(
     /** P3.4 proposeOrder: prices from the database (via [Pricing]), nothing reserved yet. */
     fun propose(turn: Turn, analysis: TurnAnalysis): AssistantMessageBase {
         val shop = turn.shop
-        val quote = Pricing.quote(Router.lines(analysis.intent, shop), shop.zone(analysis.intent.deliveryLocation)!!)
+        val delivery = shop.delivery(analysis.intent.deliveryLocation, analysis.pin) as DeliveryChoice.Priced
+        val quote = Pricing.quote(Router.lines(analysis.intent, shop), delivery.quote)
         val order = orders.propose(turn.business.id, turn.customer.id, turn.messageLogId, quote, analysis.intent.deliveryTime)
         // Keep the order as the draft, so "change the size to L" after the proposal edits this order.
-        states.save(turn.business.id, turn.customer.id, ConversationState(analysis.intent.copy(intent = IntentType.CHANGE_ORDER), null))
+        states.save(turn.business.id, turn.customer.id, ConversationState(analysis.intent.copy(intent = IntentType.CHANGE_ORDER), null, analysis.pin))
         return ReplyComposer(shop).proposal(order)
     }
 
     /** P3.4 clarify: asks about exactly one missing thing and remembers what was asked. */
     fun clarify(turn: Turn, analysis: TurnAnalysis): AssistantMessageBase {
-        val asked = ReplyComposer(turn.shop).clarify(analysis.missing ?: Missing.Unclear)
+        val previous = turn.state.asked
+        val missing = analysis.missing ?: Missing.Unclear
+        val asked = ReplyComposer(turn.shop).clarify(missing, again = missing == Missing.Location && previous?.field == Field.LOCATION)
+        val question = asked.asked?.let { if (it.sameQuestion(previous)) it.copy(times = previous!!.times + 1) else it }
         val draft = analysis.intent.takeIf { it.items.isNotEmpty() || it.deliveryLocation != null }
-        states.save(turn.business.id, turn.customer.id, ConversationState(draft, asked.asked))
+        states.save(turn.business.id, turn.customer.id, ConversationState(draft, question, analysis.pin))
         return asked.reply
     }
 
@@ -178,14 +210,14 @@ class ShopBrain(
             "- ${p.name}: ${Money.format(p.priceMinor, currency)}; ${opts.ifEmpty { "one option" }}; ${if (p.available() > 0) "in stock" else "sold out"}" +
                 (p.description?.let { "; $it" } ?: "")
         }
-        val zones = shop.zones.joinToString(", ") { "${it.name} ${Money.format(it.feeMinor, currency)}" }
+        val zones = deliveryFacts(shop)
         val history = conversation.messages.takeLast(props.historyMessages).joinToString("\n") { "${it.role.name.lowercase()}: ${it.content}" }
         val customerOrders = orders.recentOrders(turn.business.id, turn.customer.id).joinToString("\n") { o ->
             "- ${o.createdAt.toString().take(10)}: ${o.lines.joinToString(", ") { "${it.qty} ${it.productName}" }}, " +
                 "delivery to ${o.deliveryLocation ?: "-"}${o.deliveryTimeText?.let { " ($it)" } ?: ""}, status ${o.status.name.lowercase().replace('_', ' ')}"
         }.ifEmpty { "none" }
         return """
-            You are the WhatsApp assistant of ${shop.business.name}, a small shop in Ghana. Answer the customer's
+            You are the WhatsApp assistant of ${shop.business.name}, a small shop in ${shop.business.country}. Answer the customer's
             latest message in one to three short, friendly sentences, in simple English.
 
             Only use these facts. If the answer is not here, say you will ask ${shop.business.name} and get back to them.
@@ -196,7 +228,7 @@ class ShopBrain(
             Policies: ${shop.policies ?: "-"}
             Products:
             ${products.replace("\n", "\n            ")}
-            Delivery areas and fees: $zones
+            Delivery: $zones
             This customer's orders (from our records; don't give totals or say anything is paid):
             ${customerOrders.replace("\n", "\n            ")}
 
@@ -205,5 +237,25 @@ class ShopBrain(
 
             Customer's latest message: ${turn.message.text.orEmpty()}
         """.trimIndent()
+    }
+
+    /** Delivery rules in words for the answer prompt (fees from the database). */
+    private fun deliveryFacts(shop: com.orderassistant.shop.ShopContext): String {
+        val currency = shop.business.currency
+        val areas = shop.areas.joinToString(", ") { "${it.name} ${Money.format(it.feeMinor, currency)}" }
+        return if (shop.nationwide) {
+            val station = shop.delivery.stationFeeMinor
+            (if (areas.isNotEmpty()) "our own rider delivers to $areas; " else "") +
+                "anywhere else in Ghana we send it by bus: " +
+                (if (station > 0) "${Money.format(station, currency)} to take it to the bus station, " else "free to the bus station, ") +
+                "and the customer pays the bus or driver when it arrives (we don't know that fare)"
+        } else {
+            "only to these areas: ${areas.ifEmpty { "none yet" }}"
+        }
+    }
+
+    private companion object {
+        /** After asking the same question this many times in a row, hand off instead of asking again. */
+        const val MAX_SAME_QUESTION = 2
     }
 }

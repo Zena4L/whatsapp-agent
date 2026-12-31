@@ -32,6 +32,16 @@ class InboundNormalizerTest {
     }
 
     @Test
+    fun `location pin (P D_4)`() {
+        val m = fixture("location").single()
+        assertEquals(Modality.LOCATION, m.modality)
+        assertEquals(4.8982, m.location!!.lat)
+        assertEquals(-1.7603, m.location!!.lng)
+        assertEquals("Market Circle", m.location!!.name)
+        assertEquals("📍 Market Circle, Takoradi", m.text)
+    }
+
+    @Test
     fun `voice note`() {
         val m = fixture("voice_note").single()
         assertEquals(Modality.VOICE_NOTE, m.modality)

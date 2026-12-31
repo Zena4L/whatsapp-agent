@@ -1,0 +1,108 @@
+package com.orderassistant.console
+
+import org.springframework.context.annotation.Profile
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.security.core.CredentialsContainer
+import org.springframework.security.core.GrantedAuthority
+import org.springframework.security.core.userdetails.UserDetails
+import org.springframework.security.core.userdetails.UserDetailsService
+import org.springframework.security.core.userdetails.UsernameNotFoundException
+import org.springframework.security.crypto.password.PasswordEncoder
+import org.springframework.stereotype.Repository
+import org.springframework.stereotype.Service
+import com.orderassistant.security.Authorities
+import com.orderassistant.security.PlatformDb
+import com.orderassistant.security.TenantPrincipal
+import java.util.UUID
+
+/** The signed-in seller. Every console query is scoped by [businessId]. */
+class SellerPrincipal(
+    val userId: UUID,
+    override val businessId: UUID,
+    val email: String,
+    val displayName: String,
+    private var passwordHash: String?,
+) : UserDetails, CredentialsContainer, TenantPrincipal {
+    override fun getAuthorities(): Collection<GrantedAuthority> = Authorities.SELLER
+    override fun getPassword(): String? = passwordHash
+    override fun getUsername(): String = email
+    override fun eraseCredentials() { passwordHash = null }
+}
+
+@Repository
+@Profile("!eval")
+class SellerUserRepository(private val jdbc: JdbcClient, private val platform: PlatformDb) {
+
+    /** Login lookup: before sign-in there is no shop yet, so this runs on the platform role. */
+    fun findByEmail(email: String): SellerPrincipal? = platform.run {
+        jdbc.sql("SELECT id, business_id, email, display_name, password_hash FROM seller_user WHERE lower(email) = lower(:e)")
+            .param("e", email.trim())
+            .query { rs, _ ->
+                SellerPrincipal(
+                    rs.getObject("id", UUID::class.java), rs.getObject("business_id", UUID::class.java),
+                    rs.getString("email"), rs.getString("display_name"), rs.getString("password_hash"),
+                )
+            }.optional().orElse(null)
+    }
+
+    /** Called inside [SignupService]'s platform transaction. */
+    fun emailTaken(email: String): Boolean =
+        jdbc.sql("SELECT count(*) FROM seller_user WHERE lower(email) = lower(:e)").param("e", email.trim()).query(Long::class.java).single() > 0
+
+    /** Called inside [SignupService]'s platform transaction. */
+    fun insert(businessId: UUID, email: String, displayName: String, passwordHash: String): UUID {
+        val id = UUID.randomUUID()
+        jdbc.sql("INSERT INTO seller_user (id, business_id, email, display_name, password_hash) VALUES (:id, :b, :e, :n, :h)")
+            .param("id", id).param("b", businessId).param("e", email.trim()).param("n", displayName.trim()).param("h", passwordHash).update()
+        return id
+    }
+}
+
+@Service
+@Profile("!eval")
+class SellerUserDetailsService(private val users: SellerUserRepository) : UserDetailsService {
+    override fun loadUserByUsername(username: String): UserDetails =
+        users.findByEmail(username) ?: throw UsernameNotFoundException("No seller with that email")
+}
+
+data class SignupForm(
+    var shopName: String = "",
+    var displayName: String = "",
+    var email: String = "",
+    var password: String = "",
+)
+
+class SignupException(message: String) : RuntimeException(message)
+
+/** Creates a shop (not live, no number yet) and its owner (Phase S, G5). */
+@Service
+@Profile("!eval")
+class SignupService(
+    private val jdbc: JdbcClient, private val users: SellerUserRepository, private val encoder: PasswordEncoder, private val platform: PlatformDb,
+) {
+
+    /** Creates a new shop, and checks the email across all shops: platform role, one transaction. */
+    fun signUp(form: SignupForm): SellerPrincipal {
+        val shopName = form.shopName.trim()
+        val email = form.email.trim()
+        if (shopName.isEmpty()) throw SignupException("Enter your shop's name.")
+        if (form.displayName.isBlank()) throw SignupException("Enter your name.")
+        if (!emailPattern.matches(email)) throw SignupException("Enter a valid email address.")
+        if (form.password.length < MIN_PASSWORD) throw SignupException("Use a password of at least $MIN_PASSWORD characters.")
+        val hash = encoder.encode(form.password)!!
+        return platform.run { create(shopName, email, form.displayName, hash) }
+    }
+
+    private fun create(shopName: String, email: String, displayName: String, hash: String): SellerPrincipal {
+        if (users.emailTaken(email)) throw SignupException("There is already an account with that email. Log in instead.")
+        val businessId = UUID.randomUUID()
+        jdbc.sql("INSERT INTO business (id, name, agent_enabled) VALUES (:id, :n, FALSE)").param("id", businessId).param("n", shopName).update()
+        val userId = users.insert(businessId, email, displayName, hash)
+        return SellerPrincipal(userId, businessId, email, displayName.trim(), null)
+    }
+
+    private companion object {
+        const val MIN_PASSWORD = 10
+        val emailPattern = Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")
+    }
+}

@@ -1,5 +1,6 @@
 package com.orderassistant.agent
 
+import com.orderassistant.delivery.Pin
 import com.orderassistant.domain.Business
 import com.orderassistant.domain.Customer
 import com.orderassistant.intent.CustomerIntent
@@ -10,11 +11,19 @@ import java.util.UUID
 /** Which order field a clarifying question asked about. */
 enum class Field { PRODUCT, COLOUR, SIZE, LOCATION }
 
-/** The clarifying question we asked last: which field of which draft item ([itemIndex] is unused for LOCATION). */
-data class Asked(val field: Field, val itemIndex: Int = 0)
+/**
+ * The clarifying question we asked last: which field of which draft item ([itemIndex] is unused for LOCATION),
+ * and how many times in a row we've asked it (so we never loop on one question, see [ShopBrain]).
+ */
+data class Asked(val field: Field, val itemIndex: Int = 0, val times: Int = 1) {
+    fun sameQuestion(other: Asked?) = other != null && other.field == field && other.itemIndex == itemIndex
+}
 
-/** Per-conversation state kept between messages (table conversation_state): the order being put together. */
-data class ConversationState(val draft: CustomerIntent? = null, val asked: Asked? = null)
+/**
+ * Per-conversation state kept between messages (table conversation_state): the order being put together,
+ * and the location pin the customer sent for it, if any.
+ */
+data class ConversationState(val draft: CustomerIntent? = null, val asked: Asked? = null, val pin: Pin? = null)
 
 /**
  * Everything one inbound message is handled with. Put on the blackboard by [AgentRunner] before the
@@ -72,6 +81,11 @@ sealed interface Missing {
     /** The chosen colour/size is sold out or has fewer than asked; offer what is in stock. */
     data class Stock(val itemIndex: Int, val productCode: String, val colour: String?, val size: String?, val available: Int) : Missing
     data object Location : Missing
+    /**
+     * The shop only delivers to its own areas and the customer's address isn't in one.
+     * [place] is the town we understood ("Kumasi, Ashanti"), or the customer's words.
+     */
+    data class NotServed(val place: String) : Missing
 }
 
 /**
@@ -84,6 +98,8 @@ data class TurnAnalysis(
     val missing: Missing? = null,
     val confidence: Double,
     val handOffReason: String? = null,
+    /** The location pin behind [intent]'s delivery place, if the customer sent one. */
+    val pin: Pin? = null,
 )
 
 /** Last object of every turn. Nothing is triggered by it, so the agent process stops after one reply. */

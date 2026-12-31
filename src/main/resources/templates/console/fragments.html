@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+
+<div th:fragment="greeting" id="greeting" class="bubble shop" th:text="${greeting}">Hi!</div>
+
+<th:block th:fragment="empty"></th:block>
+
+<!-- One reply from the assistant, with its buttons or list rows as tappable choices. -->
+<th:block th:fragment="reply(r)">
+  <div class="bubble shop" th:text="${r.text}"></div>
+  <div class="quick" th:if="${!r.buttons.isEmpty()}">
+    <form th:each="b : ${r.buttons}" data-chat-send th:attr="data-label=${b.title}"
+          hx-post="/console/test/send" hx-target="#typing" hx-swap="beforebegin" hx-indicator="#typing">
+      <input type="hidden" name="text" th:value="${b.title}">
+      <input type="hidden" name="replyId" th:value="${b.id}">
+      <button type="submit" th:text="${b.title}">Yes</button>
+    </form>
+  </div>
+  <div class="quick" th:if="${!r.sections.isEmpty()}">
+    <span class="list-label" th:text="${r.listLabel}">Choose</span>
+    <th:block th:each="s : ${r.sections}">
+      <form th:each="row : ${s.rows}" data-chat-send th:attr="data-label=${row.title}"
+            hx-post="/console/test/send" hx-target="#typing" hx-swap="beforebegin" hx-indicator="#typing">
+        <input type="hidden" name="text" th:value="${row.title}">
+        <input type="hidden" name="replyId" th:value="${row.id}">
+        <button type="submit" th:text="${row.title}" th:title="${row.description}">Row</button>
+      </form>
+    </th:block>
+  </div>
+</th:block>
+
+<!-- htmx response for one test-chat turn. -->
+<th:block th:fragment="turn">
+  <div class="bubble customer" th:text="${said}"></div>
+  <th:block th:each="r : ${replies}"><th:block th:replace="~{console/fragments :: reply(${r})}"/></th:block>
+  <div class="bubble system" th:if="${failed}">The assistant couldn't answer just now (is the model running?). Try again.</div>
+  <div class="bubble system" th:if="${!failed and replies.isEmpty()}">No reply for that message.</div>
+  <div class="bubble system" th:if="${testOrderConfirmed}">Test order confirmed. It was cancelled straight away and the stock given back: test chats never keep orders.</div>
+  <div th:replace="~{console/fragments :: checklist(oob=true)}"></div>
+  <div th:replace="~{console/fragments :: steps(oob=true)}"></div>
+</th:block>
+
+<div th:fragment="steps(oob)" id="steps" th:attr="hx-swap-oob=${oob} ? 'true' : null">
+    <div class="steps-title">Set up your assistant</div>
+    <nav aria-label="Setup steps">
+      <ol class="steps">
+        <li><a class="step" th:href="@{/console/connect}" th:classappend="${active == 'connect' ? 'active ' : ''} + ${status.connected ? 'done' : ''}"
+               th:attr="aria-current=${active == 'connect'} ? 'page' : null">
+          <span class="step-dot"><th:block th:if="${status.connected}" th:insert="~{console/icons :: check}"/><th:block th:unless="${status.connected}">1</th:block></span>
+          Connect WhatsApp</a></li>
+        <li><a class="step" th:href="@{/console/profile}" th:classappend="${active == 'profile' ? 'active ' : ''} + ${status.profileDone ? 'done' : ''}"
+               th:attr="aria-current=${active == 'profile'} ? 'page' : null">
+          <span class="step-dot"><th:block th:if="${status.profileDone}" th:insert="~{console/icons :: check}"/><th:block th:unless="${status.profileDone}">2</th:block></span>
+          Shop profile</a></li>
+        <li><a class="step" th:href="@{/console/catalog}" th:classappend="${active == 'catalog' ? 'active ' : ''} + ${status.catalogDone ? 'done' : ''}"
+               th:attr="aria-current=${active == 'catalog'} ? 'page' : null">
+          <span class="step-dot"><th:block th:if="${status.catalogDone}" th:insert="~{console/icons :: check}"/><th:block th:unless="${status.catalogDone}">3</th:block></span>
+          Products &amp; delivery</a></li>
+        <li><a class="step" th:href="@{/console/test}" th:classappend="${active == 'test' ? 'active ' : ''} + ${status.tested ? 'done' : ''}"
+               th:attr="aria-current=${active == 'test'} ? 'page' : null">
+          <span class="step-dot"><th:block th:if="${status.tested}" th:insert="~{console/icons :: check}"/><th:block th:unless="${status.tested}">4</th:block></span>
+          Test &amp; go live</a></li>
+      </ol>
+    </nav>
+    <p class="steps-progress" th:text="|${status.stepsDone} of 4 steps done|">0 of 4 steps done</p>
+</div>
+
+<!-- The go-live checklist; re-sent out of band after each test turn. -->
+<div th:fragment="checklist(oob)" id="checklist" class="card" th:attr="hx-swap-oob=${oob} ? 'true' : null">
+  <div class="row between">
+    <h2>Ready to go live</h2>
+    <span class="muted small" th:text="|${status.stepsDone} of 4|">0 of 4</span>
+  </div>
+  <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="4" th:attr="aria-valuenow=${status.stepsDone}">
+    <div th:class="|p${status.stepsDone}|"></div>
+  </div>
+  <ul class="checklist">
+    <li class="check" th:classappend="${status.connected} ? 'done'">
+      <span class="check-icon"><th:block th:if="${status.connected}" th:insert="~{console/icons :: check}"/></span>
+      <div class="check-text"><div class="check-label">WhatsApp number connected</div>
+        <div class="check-detail" th:text="${status.connected} ? 'Ready to receive messages' : 'Needed before customers can reach the assistant'"></div></div>
+      <a class="btn btn-ghost btn-sm" th:unless="${status.connected}" th:href="@{/console/connect}">Connect</a>
+    </li>
+    <li class="check" th:classappend="${status.profileDone} ? 'done'">
+      <span class="check-icon"><th:block th:if="${status.profileDone}" th:insert="~{console/icons :: check}"/></span>
+      <div class="check-text"><div class="check-label">Shop profile</div>
+        <div class="check-detail" th:text="${status.profileDone} ? 'Description added' : 'Recommended: say what you sell'"></div></div>
+      <a class="btn btn-ghost btn-sm" th:unless="${status.profileDone}" th:href="@{/console/profile}">Edit</a>
+    </li>
+    <li class="check" th:classappend="${status.catalogDone} ? 'done'">
+      <span class="check-icon"><th:block th:if="${status.catalogDone}" th:insert="~{console/icons :: check}"/></span>
+      <div class="check-text"><div class="check-label">Products and delivery</div>
+        <div class="check-detail" th:text="|${status.products} products, ${status.deliverySet ? 'delivery set' : 'no delivery yet'}|"></div></div>
+      <a class="btn btn-ghost btn-sm" th:unless="${status.catalogDone}" th:href="@{/console/catalog}">Add</a>
+    </li>
+    <li class="check" th:classappend="${status.tested} ? 'done'">
+      <span class="check-icon"><th:block th:if="${status.tested}" th:insert="~{console/icons :: check}"/></span>
+      <div class="check-text"><div class="check-label">A test order, start to finish</div>
+        <div class="check-detail" th:text="${status.tested} ? 'Done: you confirmed a test order' : 'Order something in the test chat and confirm it'"></div></div>
+    </li>
+  </ul>
+  <div class="golive">
+    <form method="post" th:action="@{/console/live}" th:unless="${status.live}">
+      <input type="hidden" name="live" value="true">
+      <button class="btn btn-primary btn-block" type="submit" th:disabled="${!status.canGoLive}">Go live</button>
+    </form>
+    <form method="post" th:action="@{/console/live}" th:if="${status.live}" data-confirm="Pause the assistant? Customers' messages will wait for you.">
+      <input type="hidden" name="live" value="false">
+      <button class="btn btn-secondary btn-block" type="submit">Pause the assistant</button>
+    </form>
+    <span class="hint" th:if="${!status.live and !status.canGoLive}">Finish the steps with a dashed circle to switch it on. Shop profile is optional.</span>
+    <span class="hint" th:if="${!status.live and status.canGoLive}">All set. Once live, the assistant answers every customer who messages your number.</span>
+    <span class="hint" th:if="${status.live}">The assistant is answering customers on WhatsApp.</span>
+  </div>
+</div>
+
+</body>
+</html>

@@ -4,6 +4,7 @@ import com.orderassistant.domain.OrderStatus
 import org.springframework.context.annotation.Profile
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Service
+import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 import java.util.UUID
@@ -17,6 +18,8 @@ data class OrderView(
     val deliveryTimeText: String?,
     val deliveryFeeMinor: Long,
     val totalMinor: Long,
+    /** Sent by bus: [deliveryFeeMinor] takes it to the bus station; the customer pays the bus fare on arrival. */
+    val deliveryByBus: Boolean,
     val createdAt: Instant,
     val lines: List<OrderLineView>,
 )
@@ -33,6 +36,7 @@ sealed interface ConfirmResult {
 /** Orders: proposals (P3.4 proposeOrder) and confirmation with stock reservation (P3.4 confirmOrder). */
 @Service
 @Profile("!eval")
+@Transactional
 class OrderService(private val jdbc: JdbcClient) {
 
     /**
@@ -41,6 +45,7 @@ class OrderService(private val jdbc: JdbcClient) {
      * retried turn returns the same order. Reserves nothing (stock is reserved on confirmation).
      */
     @Transactional
+    @PreAuthorize("hasAuthority('ORDER_PROPOSE') and @tenant.owns(#businessId)")
     fun propose(businessId: UUID, customerId: UUID, sourceMessageId: UUID, quote: Quote, deliveryTimeText: String?): OrderView {
         existingFor(sourceMessageId)?.let { return view(businessId, it)!! }
         jdbc.sql(
@@ -53,11 +58,15 @@ class OrderService(private val jdbc: JdbcClient) {
         jdbc.sql(
             """
             INSERT INTO customer_order (id, business_id, customer_id, status, delivery_location, delivery_time_text,
-                                        delivery_zone_id, delivery_fee_minor, total_minor, source_message_id)
-            VALUES (:id, :b, :c, 'PENDING_CONFIRMATION', :loc, :time, :zone, :fee, :total, :src)
+                                        delivery_zone_id, delivery_fee_minor, total_minor, source_message_id,
+                                        delivery_region, delivery_lat, delivery_lng, delivery_by_bus)
+            VALUES (:id, :b, :c, 'PENDING_CONFIRMATION', :loc, :time, :zone, :fee, :total, :src,
+                    :region, :lat, :lng, :bus)
             """.trimIndent(),
         ).param("id", orderId).param("b", businessId).param("c", customerId)
-            .param("loc", quote.zone.name).param("time", deliveryTimeText).param("zone", quote.zone.id)
+            .param("loc", quote.delivery.address).param("time", deliveryTimeText).param("zone", quote.delivery.zoneId)
+            .param("region", quote.delivery.region)
+            .param("lat", quote.delivery.pin?.lat).param("lng", quote.delivery.pin?.lng).param("bus", quote.delivery.byBus)
             .param("fee", quote.deliveryFeeMinor).param("total", quote.totalMinor).param("src", sourceMessageId).update()
         for (line in quote.lines) {
             jdbc.sql(
@@ -73,6 +82,7 @@ class OrderService(private val jdbc: JdbcClient) {
      * Safe to repeat: a second confirmation reports [ConfirmResult.AlreadyConfirmed] and reserves nothing.
      */
     @Transactional
+    @PreAuthorize("hasAuthority('ORDER_CONFIRM') and @tenant.owns(#businessId)")
     fun confirm(businessId: UUID, customerId: UUID, orderId: UUID): ConfirmResult {
         val status = jdbc.sql(
             "SELECT status FROM customer_order WHERE id = :o AND business_id = :b AND customer_id = :c FOR UPDATE",
@@ -105,6 +115,29 @@ class OrderService(private val jdbc: JdbcClient) {
         jdbc.sql("UPDATE customer_order SET status = 'CONFIRMED', updated_at = now() WHERE id = :o")
             .param("o", orderId).update()
         return ConfirmResult.Confirmed(view(businessId, orderId)!!)
+    }
+
+    /**
+     * Console test chat (Phase S, S.5): cancels this customer's confirmed orders and gives their reserved stock
+     * back. Returns how many were cancelled. Only ever called for test customers.
+     */
+    @Transactional
+    @PreAuthorize("hasAuthority('TEST_CHAT') and @tenant.owns(#businessId)")
+    fun cancelConfirmedAndRelease(businessId: UUID, customerId: UUID): Int {
+        val orderIds = jdbc.sql(
+            "SELECT id FROM customer_order WHERE business_id = :b AND customer_id = :c AND status = 'CONFIRMED' FOR UPDATE",
+        ).param("b", businessId).param("c", customerId).query(UUID::class.java).list()
+        for (orderId in orderIds) {
+            jdbc.sql(
+                """
+                UPDATE variant v SET reserved = GREATEST(v.reserved - s.qty, 0)
+                FROM (SELECT variant_id, SUM(qty) AS qty FROM order_item WHERE order_id = :o AND business_id = :b GROUP BY variant_id) s
+                WHERE v.id = s.variant_id
+                """.trimIndent(),
+            ).param("o", orderId).param("b", businessId).update()
+            jdbc.sql("UPDATE customer_order SET status = 'CANCELLED', updated_at = now() WHERE id = :o").param("o", orderId).update()
+        }
+        return orderIds.size
     }
 
     fun recentOrders(businessId: UUID, customerId: UUID, limit: Int = 3): List<OrderView> =
@@ -140,7 +173,8 @@ class OrderService(private val jdbc: JdbcClient) {
             }.list()
         return jdbc.sql(
             """
-            SELECT id, status, delivery_location, delivery_time_text, delivery_fee_minor, total_minor, created_at
+            SELECT id, status, delivery_location, delivery_time_text, delivery_fee_minor, total_minor, created_at,
+                   delivery_by_bus
             FROM customer_order WHERE id = :o AND business_id = :b
             """.trimIndent(),
         ).param("o", orderId).param("b", businessId)
@@ -148,7 +182,7 @@ class OrderService(private val jdbc: JdbcClient) {
                 OrderView(
                     rs.getObject("id", UUID::class.java), OrderStatus.valueOf(rs.getString("status")),
                     rs.getString("delivery_location"), rs.getString("delivery_time_text"),
-                    rs.getLong("delivery_fee_minor"), rs.getLong("total_minor"),
+                    rs.getLong("delivery_fee_minor"), rs.getLong("total_minor"), rs.getBoolean("delivery_by_bus"),
                     rs.getTimestamp("created_at").toInstant(), lines,
                 )
             }.optional().orElse(null)

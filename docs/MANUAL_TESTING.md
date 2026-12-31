@@ -46,6 +46,9 @@ Type messages. When the shop sends buttons or a list, its options are numbered, 
 | `write me a poem` | Polite redirect back to the shop |
 | Twi or Pidgin, e.g. `me pɛ sneakers black 2` | Understood like English |
 | `I want 10 bob wigs natural black, deliver to Kasoa` | Asks the size, then says only 5 are left |
+| `2 black air sneakers size 42, send to Market Circle, Takoradi` | Outside the shop's areas: "Sent by bus", the bus-station fee on the order, and "You pay the bus or driver when it arrives" |
+| `I want 2 black air sneakers size 42` | Asks "What's your delivery address?" |
+| then `/pin 6.6885,-1.6244 Adum` | The pin answers the address question without an LLM call (Adum, near Kumasi), then the order summary |
 
 Known gaps at this stage:
 - Voice notes get a "please type" reply. They're handled from Phase 4, and `dev-chat` only sends text anyway.
@@ -78,6 +81,23 @@ SELECT direction, text, sent_at FROM message_log ORDER BY sent_at DESC LIMIT 10;
 - **Echo mode (Gate 2 check):** `AGENT_ENABLED=false WHATSAPP_ECHO_ENABLED=true ./scripts/dev-chat-app.sh`. Every message comes back as "You said: ...".
 - **Other models:** `LLM_CHEAPEST_MODEL=qwen3-8b-8k:latest ./scripts/dev-chat-app.sh`.
 - **Start the shop over:** the catalog is seeded only when the dev shop has no products, so stock and orders carry over between runs. To reset everything, run `docker compose down -v && docker compose up -d`. This wipes the whole local database.
+
+## Seller console (Phase S)
+
+With the app started by `./scripts/dev-chat-app.sh` (it turns on the manual connect form):
+
+1. Open http://localhost:8081/console and create a shop (any email, password of 10+ characters).
+2. **Connect WhatsApp**: under "Connect by hand", enter a made-up phone number id such as `100000000001`. Leave the token empty: the dev launcher's fake token is used.
+3. **Shop profile**: type a name and watch the greeting preview change; add what you sell.
+4. **Products & delivery**: add a product with colours and sizes, or import a CSV (there is a template link). Delivery (Phase D):
+   - **Nationwide** (new shops start here): set the fee to take parcels to the bus station (0 if free). Buyers outside your areas pay the bus or driver on arrival.
+   - **Only specific locations**: buyers elsewhere are told where you deliver.
+   - **Your delivery areas**: e.g. Osu 20. For a nationwide shop these are the places your own rider covers.
+   - In the test chat, order without an address: the agent asks for one. Try a full address (`Hse 15, Anaji, near the Shell station, Takoradi`), a spelling slip (`Takradi`), an address in one of your areas, and a made-up village. Each gets a priced proposal, or for a specific-locations shop a clear "we only deliver to ...". Asked twice without an answer, the seller takes over.
+5. **Test & go live**: order something in the test chat and tap "Yes, confirm". The checklist reaches 4 of 4, the order is cancelled and its stock given back. Then press **Go live**.
+6. Chat with that shop from the terminal: `python3 scripts/dev-chat.py --phone-number-id 100000000001`.
+
+Shops that are not live get no agent replies (the global `AGENT_ENABLED` must be on too).
 
 ## Automated checks
 

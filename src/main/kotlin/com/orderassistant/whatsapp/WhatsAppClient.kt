@@ -41,15 +41,17 @@ class WhatsAppClient(
     private val props: WhatsAppProperties,
     private val http: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
-) {
+    /** The business's own access token for a phone number id (Phase S, G1); null falls back to the global token. */
+    private val tokenFor: (phoneNumberId: String) -> String? = { null },
+) : MessageSender {
     private val log = LoggerFactory.getLogger(javaClass)
     private val mapper = jacksonObjectMapper()
 
     /** Returns the wamid of the sent message. */
-    fun sendText(phoneNumberId: String, to: String, body: String, replyTo: String? = null): String =
+    override fun sendText(phoneNumberId: String, to: String, body: String, replyTo: String?): String =
         sendMessage(phoneNumberId, to, "text", mapOf("body" to body, "preview_url" to false), replyTo)
 
-    fun sendButtons(phoneNumberId: String, to: String, body: String, buttons: List<ReplyButton>): String {
+    override fun sendButtons(phoneNumberId: String, to: String, body: String, buttons: List<ReplyButton>): String {
         require(buttons.size in 1..3) { "WhatsApp allows 1-3 reply buttons" }
         require(buttons.all { it.title.length <= 20 }) { "Button titles are limited to 20 characters" }
         return sendMessage(
@@ -62,7 +64,7 @@ class WhatsAppClient(
         )
     }
 
-    fun sendList(phoneNumberId: String, to: String, body: String, buttonLabel: String, sections: List<ListSection>): String {
+    override fun sendList(phoneNumberId: String, to: String, body: String, buttonLabel: String, sections: List<ListSection>): String {
         require(sections.sumOf { it.rows.size } in 1..10) { "WhatsApp lists allow 1-10 rows" }
         return sendMessage(
             phoneNumberId, to, "interactive",
@@ -102,6 +104,7 @@ class WhatsAppClient(
                 "messaging_product" to "whatsapp", "status" to "read", "message_id" to waMessageId,
                 "typing_indicator" to mapOf("type" to "text"),
             ),
+            phoneNumberId = phoneNumberId,
         )
     }
 
@@ -116,7 +119,7 @@ class WhatsAppClient(
             "--$boundary--\r\n".toByteArray(),
         )
         val response = execute {
-            authorized(HttpRequest.newBuilder(url("$phoneNumberId/media")))
+            authorized(HttpRequest.newBuilder(url("$phoneNumberId/media")), phoneNumberId)
                 .header("Content-Type", "multipart/form-data; boundary=$boundary")
                 .POST(HttpRequest.BodyPublishers.ofByteArrays(parts)).build()
         }
@@ -141,12 +144,12 @@ class WhatsAppClient(
             put(type, content)
             replyTo?.let { put("context", mapOf("message_id" to it)) }
         }
-        val response = mapper.readValue<SendResponse>(post(url("$phoneNumberId/messages"), body, idempotent = false).body())
+        val response = mapper.readValue<SendResponse>(post(url("$phoneNumberId/messages"), body, idempotent = false, phoneNumberId = phoneNumberId).body())
         return response.messages.firstOrNull()?.id ?: throw WhatsAppApiException("No message id in response", 200, null, false)
     }
 
-    private fun post(uri: URI, body: Any, idempotent: Boolean = true): HttpResponse<String> = execute(idempotent) {
-        authorized(HttpRequest.newBuilder(uri))
+    private fun post(uri: URI, body: Any, idempotent: Boolean = true, phoneNumberId: String? = null): HttpResponse<String> = execute(idempotent) {
+        authorized(HttpRequest.newBuilder(uri), phoneNumberId)
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build()
     }
@@ -156,9 +159,11 @@ class WhatsAppClient(
         return URI.create("${props.graphBaseUrl.trimEnd('/')}/${props.graphApiVersion}/$path")
     }
 
-    private fun authorized(builder: HttpRequest.Builder): HttpRequest.Builder {
-        check(props.accessToken.isNotBlank()) { "app.whatsapp.access-token is not set (WHATSAPP_ACCESS_TOKEN)" }
-        return builder.timeout(props.requestTimeout).header("Authorization", "Bearer ${props.accessToken}")
+    /** Uses the business's own token for [phoneNumberId] when it has one, else the global token. */
+    private fun authorized(builder: HttpRequest.Builder, phoneNumberId: String? = null): HttpRequest.Builder {
+        val token = phoneNumberId?.let(tokenFor)?.takeIf { it.isNotBlank() } ?: props.accessToken
+        check(token.isNotBlank()) { "No access token for $phoneNumberId and app.whatsapp.access-token is not set (WHATSAPP_ACCESS_TOKEN)" }
+        return builder.timeout(props.requestTimeout).header("Authorization", "Bearer $token")
     }
 
     private fun execute(idempotent: Boolean = true, request: () -> HttpRequest): HttpResponse<String> =

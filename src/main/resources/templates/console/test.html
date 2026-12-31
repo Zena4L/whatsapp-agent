@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Test &amp; go live · Order Assistant</title></head>
+<body>
+<section>
+  <div class="page-head">
+    <h1>Try it, then go live</h1>
+    <p>Chat with your assistant as a customer would. Nothing here reaches WhatsApp, and test orders never keep your stock.</p>
+  </div>
+  <div class="cols">
+    <div class="phone">
+      <div class="phone-screen">
+        <div class="chat-head">
+          <span class="avatar" th:text="${#strings.toUpperCase(#strings.substring(shopName, 0, 1))}">A</span>
+          <div class="grow"><div class="chat-head-name" th:text="${shopName}">Shop</div><div class="chat-head-sub">Test chat: you're the customer</div></div>
+          <form class="inline" method="post" th:action="@{/console/test/reset}"><button class="btn btn-ghost btn-sm" type="submit">Start over</button></form>
+        </div>
+        <div class="chat-log" id="chat-log" aria-live="polite">
+          <div class="bubble system" th:if="${history.isEmpty()}">Say hi, ask a price, or order something, as a customer would.</div>
+          <div th:each="m : ${history}" class="bubble" th:classappend="${m.fromCustomer} ? 'customer' : 'shop'" th:text="${m.text}"></div>
+          <div class="typing" id="typing" aria-label="Assistant is typing"><span></span><span></span><span></span></div>
+        </div>
+        <form class="chat-input" data-chat-send method="post" th:action="@{/console/test/send}"
+              hx-post="/console/test/send" hx-target="#typing" hx-swap="beforebegin" hx-indicator="#typing">
+          <label class="sr-only" for="chat-text">Message</label>
+          <input id="chat-text" name="text" type="text" autocomplete="off" maxlength="1000" placeholder="Type a message as a customer" autofocus>
+          <button class="btn btn-primary" type="submit" aria-label="Send"><th:block th:insert="~{console/icons :: send}"/></button>
+        </form>
+      </div>
+    </div>
+    <div class="stack sticky">
+      <div class="live-banner" th:if="${status.live}">
+        <div class="grow">
+          <h2>You're live</h2>
+          <p>Customers who message your WhatsApp number now get answers from your assistant.</p>
+        </div>
+      </div>
+      <div th:replace="~{console/fragments :: checklist(oob=false)}"></div>
+    </div>
+  </div>
+</section>
+</body>
+</html>

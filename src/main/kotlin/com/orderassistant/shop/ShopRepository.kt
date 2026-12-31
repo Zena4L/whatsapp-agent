@@ -1,5 +1,7 @@
 package com.orderassistant.shop
 
+import com.orderassistant.delivery.DeliveryCoverage
+import com.orderassistant.delivery.DeliveryRules
 import com.orderassistant.catalog.Catalog
 import com.orderassistant.domain.Business
 import com.orderassistant.domain.Variant
@@ -11,13 +13,19 @@ import java.util.UUID
 
 @Repository
 @Profile("!eval")
+@Transactional
 class ShopRepository(private val jdbc: JdbcClient) {
 
     /** Loads the shop's profile, active products with their variants, and delivery zones. */
     fun load(business: Business): ShopContext {
-        val profile = jdbc.sql("SELECT description, policies FROM business WHERE id = :b")
+        val profile = jdbc.sql("SELECT description, policies, delivery_coverage, station_fee_minor FROM business WHERE id = :b")
             .param("b", business.id)
-            .query { rs, _ -> rs.getString("description") to rs.getString("policies") }
+            .query { rs, _ ->
+                Triple(
+                    rs.getString("description"), rs.getString("policies"),
+                    DeliveryRules(DeliveryCoverage.valueOf(rs.getString("delivery_coverage")), rs.getLong("station_fee_minor")),
+                )
+            }
             .single()
         val variants = jdbc.sql(
             "SELECT id, business_id, product_id, colour, size, stock, reserved FROM variant WHERE business_id = :b ORDER BY colour NULLS FIRST, size NULLS FIRST",
@@ -48,7 +56,7 @@ class ShopRepository(private val jdbc: JdbcClient) {
                 val aliases = (rs.getArray("aliases").array as Array<String>).toList()
                 DeliveryZone(rs.getObject("id", UUID::class.java), rs.getString("name"), aliases, rs.getLong("fee_minor"))
             }.list()
-        return ShopContext(business, profile.first, profile.second, products, zones)
+        return ShopContext(business, profile.first, profile.second, products, zones, profile.third)
     }
 
     /**

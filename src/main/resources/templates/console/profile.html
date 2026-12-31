@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Shop profile · Order Assistant</title></head>
+<body>
+<section>
+  <div class="page-head">
+    <h1>Tell your assistant about your shop</h1>
+    <p>It only answers from what you write here and your product list. It never makes up prices or promises.</p>
+  </div>
+  <div class="cols">
+    <form class="card" method="post" th:action="@{/console/profile}" th:object="${form}">
+      <div class="fields">
+        <div class="field wide">
+          <label for="name">Shop name</label>
+          <input id="name" type="text" th:field="*{name}" required
+                 hx-post="/console/profile/preview" hx-trigger="input changed delay:300ms" hx-target="#greeting" hx-swap="outerHTML">
+        </div>
+        <div class="field wide">
+          <label for="description">What you sell</label>
+          <textarea id="description" th:field="*{description}" placeholder="e.g. Ladies' fashion: dresses, bags and sneakers. Based in Osu, Accra."></textarea>
+          <span class="hint">Customers asking "what do you sell?" or "where are you?" get answers from this.</span>
+        </div>
+        <div class="field wide">
+          <label for="policies">Delivery, payment and returns</label>
+          <textarea id="policies" th:field="*{policies}" placeholder="e.g. Delivery in 1-2 days. Pay with MoMo or cash on delivery. Exchanges within 3 days, no refunds."></textarea>
+        </div>
+        <div class="field">
+          <label for="country">Country</label>
+          <input id="country" type="text" th:field="*{country}">
+        </div>
+        <div class="field">
+          <label for="languages">Languages your customers use</label>
+          <input id="languages" type="text" th:field="*{languages}" aria-describedby="lang-hint">
+          <span class="hint" id="lang-hint">Separate with commas.</span>
+        </div>
+        <div class="field wide">
+          <label for="handoffPhone">Your phone, for "talk to a person"</label>
+          <input id="handoffPhone" type="tel" th:field="*{handoffPhone}" placeholder="+233 24 123 4567">
+          <span class="hint">When a customer asks for a person, the assistant tells them you'll reply, and we alert this number.</span>
+        </div>
+      </div>
+      <div class="row between">
+        <button class="btn btn-primary" type="submit">Save profile</button>
+        <a class="btn btn-ghost" th:href="@{/console/catalog}">Next: products</a>
+      </div>
+    </form>
+
+    <aside class="sticky" aria-label="Greeting preview">
+      <p class="label">What customers see first</p>
+      <div class="phone chat-preview">
+        <div class="phone-screen">
+          <div class="chat-head">
+            <span class="avatar" th:text="${#strings.toUpperCase(#strings.substring(shopName, 0, 1))}">A</span>
+            <div class="grow"><div class="chat-head-name" th:text="${shopName}">Shop</div><div class="chat-head-sub">Business account</div></div>
+          </div>
+          <div class="chat-log">
+            <div class="bubble customer">Hi</div>
+            <div th:replace="~{console/fragments :: greeting}"></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</section>
+</body>
+</html>

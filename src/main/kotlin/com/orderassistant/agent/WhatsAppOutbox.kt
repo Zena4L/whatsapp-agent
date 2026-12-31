@@ -7,7 +7,7 @@ import com.embabel.chat.AssistantMessage
 import com.orderassistant.messaging.MessageLogRepository
 import com.orderassistant.whatsapp.ListSection
 import com.orderassistant.whatsapp.ReplyButton
-import com.orderassistant.whatsapp.WhatsAppClient
+import com.orderassistant.whatsapp.MessageSender
 import org.slf4j.LoggerFactory
 import java.util.UUID
 
@@ -29,7 +29,7 @@ class TextReply(text: String, val topic: ReplyTopic = ReplyTopic()) : AssistantM
  * retried, or a run that fails half-way, can't send a reply twice (a failed run sends nothing and the event retries).
  */
 class WhatsAppOutbox(
-    private val client: WhatsAppClient,
+    private val client: MessageSender,
     private val messages: MessageLogRepository,
     private val turn: Turn,
 ) : OutputChannel {

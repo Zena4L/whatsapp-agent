@@ -1,0 +1,363 @@
+package com.orderassistant.console
+
+import com.orderassistant.agent.ReplyComposer
+import com.orderassistant.delivery.DeliveryCoverage
+import com.orderassistant.delivery.DeliveryRules
+import com.orderassistant.domain.Business
+import com.orderassistant.messaging.BusinessRepository
+import com.orderassistant.shop.Money
+import com.orderassistant.shop.ShopContext
+import com.orderassistant.shop.ShopRepository
+import com.orderassistant.whatsapp.PhoneNumberTakenException
+import com.orderassistant.whatsapp.WhatsAppAccountRepository
+import org.slf4j.LoggerFactory
+import org.springframework.context.annotation.Profile
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.stereotype.Controller
+import org.springframework.ui.Model
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.ModelAttribute
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestHeader
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.ResponseBody
+import org.springframework.web.multipart.MultipartFile
+import org.springframework.web.servlet.mvc.support.RedirectAttributes
+import java.util.UUID
+
+/** Where the shop stands on the way to going live; drives the sidebar and the go-live checklist. */
+data class SetupStatus(val connected: Boolean, val profileDone: Boolean, val products: Long, val zones: Long, val deliverySet: Boolean, val tested: Boolean, val live: Boolean) {
+    val catalogDone: Boolean get() = products > 0 && deliverySet
+    val canGoLive: Boolean get() = connected && catalogDone && tested
+    val stepsDone: Int get() = listOf(connected, profileDone, catalogDone, tested).count { it }
+}
+
+/**
+ * Phase S seller console: connect WhatsApp, shop profile, products and delivery, test chat and go live.
+ * Server-rendered (Thymeleaf) with htmx for the live bits. Every read and write uses the signed-in seller's
+ * business id, never one taken from the request.
+ */
+@Controller
+@Profile("!eval")
+@RequestMapping("/console")
+class ConsoleController(
+    private val businesses: BusinessRepository,
+    private val shops: ShopRepository,
+    private val admin: ShopAdminRepository,
+    private val accounts: WhatsAppAccountRepository,
+    private val cipher: TokenCipher,
+    private val testChat: TestChatService,
+    private val props: ConsoleProperties,
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
+    @ModelAttribute
+    fun common(@AuthenticationPrincipal seller: SellerPrincipal?, model: Model) {
+        if (seller == null) return
+        val profile = admin.profile(seller.businessId)
+        model.addAttribute("seller", seller)
+        model.addAttribute("shopName", profile.name)
+        model.addAttribute("status", status(seller.businessId, profile))
+    }
+
+    @GetMapping
+    fun home(@AuthenticationPrincipal seller: SellerPrincipal): String {
+        val s = status(seller.businessId, admin.profile(seller.businessId))
+        return when {
+            !s.connected && admin.profile(seller.businessId).connectRequestedAt == null -> "redirect:/console/connect"
+            !s.profileDone -> "redirect:/console/profile"
+            !s.catalogDone -> "redirect:/console/catalog"
+            else -> "redirect:/console/test"
+        }
+    }
+
+    // ---- Connect WhatsApp (S.4) ----
+
+    @GetMapping("/connect")
+    fun connect(@AuthenticationPrincipal seller: SellerPrincipal, model: Model): String {
+        model.addAttribute("active", "connect")
+        model.addAttribute("account", accounts.find(seller.businessId))
+        model.addAttribute("profile", admin.profile(seller.businessId))
+        model.addAttribute("embeddedSignupReady", props.metaAppId.isNotBlank())
+        model.addAttribute("manualConnect", props.manualConnectEnabled)
+        return "console/connect"
+    }
+
+    @PostMapping("/connect/request")
+    fun requestConnect(@AuthenticationPrincipal seller: SellerPrincipal, flash: RedirectAttributes): String {
+        admin.requestConnect(seller.businessId)
+        log.info("Seller {} asked for help connecting WhatsApp (business {})", seller.userId, seller.businessId)
+        flash.addFlashAttribute("notice", "Thanks! We'll contact you to connect your number. Meanwhile, set up your shop.")
+        return "redirect:/console/connect"
+    }
+
+    @PostMapping("/connect/manual")
+    fun connectManual(
+        @AuthenticationPrincipal seller: SellerPrincipal, flash: RedirectAttributes,
+        @RequestParam phoneNumberId: String, @RequestParam(defaultValue = "") displayPhone: String, @RequestParam(defaultValue = "") accessToken: String,
+    ): String {
+        if (!props.manualConnectEnabled) return "redirect:/console/connect"
+        val id = phoneNumberId.trim()
+        if (!id.matches(Regex("[0-9]{5,30}"))) {
+            flash.addFlashAttribute("error", "The phone number id is the long number on Meta's API Setup page (digits only).")
+            return "redirect:/console/connect"
+        }
+        val token = accessToken.trim()
+        if (token.isNotEmpty() && !cipher.configured) {
+            flash.addFlashAttribute("error", "This server has no APP_ENCRYPTION_KEY, so it can't store a token. Leave the token empty to use the server's own.")
+            return "redirect:/console/connect"
+        }
+        try {
+            accounts.connect(seller.businessId, id, displayPhone.trim().ifEmpty { null }, token.ifEmpty { null }?.let(cipher::encrypt), "MANUAL")
+        } catch (e: PhoneNumberTakenException) {
+            flash.addFlashAttribute("error", "That number is already connected to another shop.")
+            return "redirect:/console/connect"
+        }
+        flash.addFlashAttribute("notice", "WhatsApp number connected.")
+        return "redirect:/console/connect"
+    }
+
+    // ---- Shop profile ----
+
+    @GetMapping("/profile")
+    fun profile(@AuthenticationPrincipal seller: SellerPrincipal, model: Model): String {
+        val p = admin.profile(seller.businessId)
+        model.addAttribute("active", "profile")
+        model.addAttribute(
+            "form",
+            ProfileForm(p.name, p.description.orEmpty(), p.policies.orEmpty(), p.country, p.languages.joinToString(", "), p.handoffPhone.orEmpty()),
+        )
+        model.addAttribute("greeting", greeting(business(seller), p.name))
+        return "console/profile"
+    }
+
+    @PostMapping("/profile")
+    fun saveProfile(@AuthenticationPrincipal seller: SellerPrincipal, @ModelAttribute("form") form: ProfileForm, model: Model, flash: RedirectAttributes): String {
+        if (form.name.isBlank()) {
+            model.addAttribute("active", "profile")
+            model.addAttribute("error", "Your shop needs a name.")
+            model.addAttribute("greeting", greeting(business(seller), form.name))
+            return "console/profile"
+        }
+        admin.updateProfile(seller.businessId, form)
+        flash.addFlashAttribute("notice", "Shop profile saved.")
+        return "redirect:/console/profile"
+    }
+
+    /** htmx: the greeting customers get, as the seller types the shop name. Written by [ReplyComposer], like the real one. */
+    @PostMapping("/profile/preview")
+    fun preview(@AuthenticationPrincipal seller: SellerPrincipal, @RequestParam(defaultValue = "") name: String, model: Model): String {
+        model.addAttribute("greeting", greeting(business(seller), name))
+        return "console/fragments :: greeting"
+    }
+
+    // ---- Products and delivery ----
+
+    @GetMapping("/catalog")
+    fun catalog(@AuthenticationPrincipal seller: SellerPrincipal, model: Model, @RequestParam(required = false) edit: UUID?): String {
+        val shop = shops.load(business(seller))
+        model.addAttribute("active", "catalog")
+        model.addAttribute("shop", shop)
+        model.addAttribute("money", MoneyView(shop.business.currency))
+        model.addAttribute("editing", edit?.let { shop.product(it) })
+        model.addAttribute("delivery", shop.delivery)
+        return "console/catalog"
+    }
+
+    @PostMapping("/products")
+    fun saveProduct(
+        @AuthenticationPrincipal seller: SellerPrincipal, flash: RedirectAttributes,
+        @RequestParam(required = false) id: UUID?, @RequestParam name: String, @RequestParam price: String,
+        @RequestParam(defaultValue = "") colours: String, @RequestParam(defaultValue = "") sizes: String,
+        @RequestParam(defaultValue = "") aliases: String, @RequestParam(defaultValue = "0") stock: String,
+        @RequestParam params: Map<String, String>,
+    ): String {
+        val priceMinor = ProductCsv.parsePrice(price)
+        val stockN = stock.trim().ifEmpty { "0" }.toIntOrNull()
+        when {
+            name.isBlank() -> flash.addFlashAttribute("error", "Give the product a name.")
+            priceMinor == null -> flash.addFlashAttribute("error", "Price must be a number, like 250 or 90.50.")
+            stockN == null || stockN < 0 -> flash.addFlashAttribute("error", "Stock must be a whole number.")
+            else -> {
+                val variantStock = params.filterKeys { it.startsWith("stock_") }.mapNotNull { (k, v) ->
+                    val vid = runCatching { UUID.fromString(k.removePrefix("stock_")) }.getOrNull()
+                    val n = v.trim().toIntOrNull()?.takeIf { it >= 0 }
+                    if (vid != null && n != null) vid to n else null
+                }.toMap()
+                try {
+                    admin.saveProduct(
+                        seller.businessId,
+                        ProductInput(
+                            id, name, priceMinor, ShopAdminRepository.splitList(aliases), ShopAdminRepository.splitList(colours),
+                            ShopAdminRepository.splitList(sizes), stockN, variantStock,
+                        ),
+                    )
+                } catch (e: IllegalArgumentException) {
+                    flash.addFlashAttribute("error", "That product isn't in your shop any more.")
+                    return "redirect:/console/catalog"
+                }
+                flash.addFlashAttribute("notice", "Saved ${name.trim()}.")
+                return "redirect:/console/catalog"
+            }
+        }
+        return if (id != null) "redirect:/console/catalog?edit=$id" else "redirect:/console/catalog"
+    }
+
+    @PostMapping("/products/{id}/delete")
+    fun deleteProduct(@AuthenticationPrincipal seller: SellerPrincipal, @PathVariable id: UUID, flash: RedirectAttributes): String {
+        admin.deactivateProduct(seller.businessId, id)
+        flash.addFlashAttribute("notice", "Product removed. Customers won't see it any more.")
+        return "redirect:/console/catalog"
+    }
+
+    @PostMapping("/products/import")
+    fun importCsv(@AuthenticationPrincipal seller: SellerPrincipal, @RequestParam file: MultipartFile, flash: RedirectAttributes): String {
+        if (file.isEmpty || file.size > MAX_CSV_BYTES) {
+            flash.addFlashAttribute("error", if (file.isEmpty) "Choose a CSV file first." else "That file is too big (1 MB at most).")
+            return "redirect:/console/catalog"
+        }
+        val result = ProductCsv.parse(file.bytes.toString(Charsets.UTF_8))
+        for (p in result.products) {
+            admin.saveProduct(
+                seller.businessId,
+                ProductInput(admin.productIdByName(seller.businessId, p.name), p.name, p.priceMinor, p.aliases, p.colours, p.sizes, p.stock),
+            )
+        }
+        flash.addFlashAttribute("notice", "Imported ${result.products.size} product${if (result.products.size == 1) "" else "s"}.")
+        if (result.errors.isNotEmpty()) flash.addFlashAttribute("importErrors", result.errors)
+        return "redirect:/console/catalog"
+    }
+
+    @GetMapping("/products/template.csv")
+    @ResponseBody
+    fun csvTemplate(): ResponseEntity<String> = ResponseEntity.ok()
+        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"products.csv\"")
+        .contentType(MediaType("text", "csv"))
+        .body(ProductCsv.TEMPLATE)
+
+    @PostMapping("/zones")
+    fun saveZone(@AuthenticationPrincipal seller: SellerPrincipal, @RequestParam name: String, @RequestParam fee: String, flash: RedirectAttributes): String {
+        val feeMinor = ProductCsv.parsePrice(fee)
+        if (name.isBlank() || feeMinor == null) {
+            flash.addFlashAttribute("error", "Give the delivery area a name and a fee (0 for free delivery).")
+        } else {
+            admin.saveZone(seller.businessId, name, feeMinor)
+            flash.addFlashAttribute("notice", "Delivery area ${name.trim()} saved.")
+        }
+        return "redirect:/console/catalog#delivery"
+    }
+
+    /** P D.9: nationwide by bus, or specific locations only. */
+    @PostMapping("/delivery")
+    fun saveDelivery(
+        @AuthenticationPrincipal seller: SellerPrincipal, flash: RedirectAttributes,
+        @RequestParam coverage: String, @RequestParam(defaultValue = "") stationFee: String,
+    ): String {
+        val c = DeliveryCoverage.entries.firstOrNull { it.name == coverage }
+        val fee = stationFee.trim().ifEmpty { "0" }.let { ProductCsv.parsePrice(it) }
+        when {
+            c == null -> flash.addFlashAttribute("error", "Choose where you deliver.")
+            c == DeliveryCoverage.NATIONWIDE && fee == null -> flash.addFlashAttribute("error", "The bus station fee must be a number, like 20 (0 if free).")
+            else -> {
+                val current = admin.profile(seller.businessId).delivery
+                // The station fee only applies to nationwide shops; keep it for when they switch back.
+                admin.setDelivery(seller.businessId, DeliveryRules(c, if (c == DeliveryCoverage.NATIONWIDE) fee!! else current.stationFeeMinor))
+                flash.addFlashAttribute("notice", if (c == DeliveryCoverage.NATIONWIDE) "Saved: you deliver nationwide." else "Saved: you deliver to your areas only.")
+            }
+        }
+        return "redirect:/console/catalog#delivery"
+    }
+
+    @PostMapping("/zones/{id}/delete")
+    fun deleteZone(@AuthenticationPrincipal seller: SellerPrincipal, @PathVariable id: UUID): String {
+        admin.removeZone(seller.businessId, id)
+        return "redirect:/console/catalog#delivery"
+    }
+
+    // ---- Test chat and go live (S.5) ----
+
+    @GetMapping("/test")
+    fun test(@AuthenticationPrincipal seller: SellerPrincipal, model: Model): String {
+        model.addAttribute("active", "test")
+        model.addAttribute("history", testChat.history(seller.businessId, seller.userId))
+        return "console/test"
+    }
+
+    /** htmx: one test-chat turn. Returns the customer's bubble and the agent's replies to append. */
+    @PostMapping("/test/send")
+    fun testSend(
+        @AuthenticationPrincipal seller: SellerPrincipal, model: Model,
+        @RequestParam(defaultValue = "") text: String, @RequestParam(required = false) replyId: String?,
+        @RequestHeader(name = "HX-Request", required = false) htmx: String?,
+    ): String {
+        val said = text.trim().take(1000)
+        if (said.isEmpty()) return if (htmx != null) "console/fragments :: empty" else "redirect:/console/test"
+        val business = business(seller)
+        val result = try {
+            testChat.send(business, seller.userId, said, replyId?.takeIf { it.isNotBlank() })
+        } catch (e: Exception) {
+            log.error("Test chat turn failed for business {}", business.id, e)
+            model.addAttribute("failed", true)
+            TestTurnResult(emptyList(), false)
+        }
+        if (htmx == null) return "redirect:/console/test"
+        if (!model.containsAttribute("failed")) model.addAttribute("failed", false)
+        model.addAttribute("active", "test")
+        model.addAttribute("said", said)
+        model.addAttribute("replies", result.replies)
+        model.addAttribute("testOrderConfirmed", result.testOrderConfirmed)
+        model.addAttribute("status", status(seller.businessId, admin.profile(seller.businessId)))
+        return "console/fragments :: turn"
+    }
+
+    @PostMapping("/test/reset")
+    fun testReset(@AuthenticationPrincipal seller: SellerPrincipal): String {
+        testChat.reset(seller.businessId, seller.userId)
+        return "redirect:/console/test"
+    }
+
+    @PostMapping("/live")
+    fun setLive(@AuthenticationPrincipal seller: SellerPrincipal, @RequestParam live: Boolean, flash: RedirectAttributes): String {
+        val s = status(seller.businessId, admin.profile(seller.businessId))
+        if (live && !s.canGoLive) {
+            flash.addFlashAttribute("error", "Finish the checklist first.")
+        } else {
+            admin.setAgentEnabled(seller.businessId, live)
+            log.info("Business {} is now {}", seller.businessId, if (live) "live" else "paused")
+            flash.addFlashAttribute("notice", if (live) "You're live! Your assistant now answers customers on WhatsApp." else "Paused. Customers' messages wait for you.")
+        }
+        return "redirect:/console/test"
+    }
+
+    // ---- helpers ----
+
+    private fun business(seller: SellerPrincipal): Business = checkNotNull(businesses.findById(seller.businessId)) { "Seller's business is gone" }
+
+    private fun status(businessId: UUID, p: ShopProfile) = SetupStatus(
+        connected = accounts.find(businessId) != null,
+        profileDone = !p.description.isNullOrBlank(),
+        products = admin.productCount(businessId),
+        zones = admin.zoneCount(businessId),
+        deliverySet = p.delivery.coverage == DeliveryCoverage.NATIONWIDE || admin.zoneCount(businessId) > 0,
+        tested = p.testOrderConfirmedAt != null,
+        live = p.agentEnabled,
+    )
+
+    private fun greeting(business: Business, name: String): String =
+        ReplyComposer(ShopContext(business.copy(name = name.trim().ifEmpty { "your shop" }), null, null, emptyList(), emptyList())).greet().content
+
+    private companion object {
+        const val MAX_CSV_BYTES = 1_000_000L
+    }
+}
+
+/** Formats minor units in templates: ${money.format(p.priceMinor)}, ${money.major(p.priceMinor)} for inputs. */
+class MoneyView(private val currency: String) {
+    fun format(minor: Long): String = Money.format(minor, currency)
+    fun major(minor: Long): String = java.math.BigDecimal.valueOf(minor, 2).stripTrailingZeros().toPlainString()
+}

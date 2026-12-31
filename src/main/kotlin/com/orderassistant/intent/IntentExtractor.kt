@@ -33,14 +33,15 @@ class IntentExtractor(private val llm: LlmOptions) {
 
     companion object {
         fun prompt(message: String, catalog: Catalog, conversationContext: String? = null): String = """
-            You read WhatsApp messages sent to a small shop in Ghana and extract what the customer wants.
-            Customers mix English, Twi and Ghanaian Pidgin, and voice notes are transcribed automatically,
+            You read WhatsApp messages sent to a small shop in ${catalog.country} and extract what the customer wants.
+            Customers mix ${catalog.languagesText()}, and voice notes are transcribed automatically,
             so expect misspellings of product and place names.
 
             Shop catalog (use these product ids and this spelling of colours and sizes):
             ${catalog.promptText().replace("\n", "\n            ")}
 
-            Delivery areas: ${catalog.deliveryAreas.joinToString(", ")}
+            Delivery areas: ${catalog.deliveryAreas.joinToString(", ").ifEmpty { "-" }} (the customer may give any address in the country;
+            copy the whole address as they wrote it, with landmarks)
 
             Rules:
             - intent: PLACE_ORDER only if the customer says they want to buy ("I want", "I'll take", "send me",

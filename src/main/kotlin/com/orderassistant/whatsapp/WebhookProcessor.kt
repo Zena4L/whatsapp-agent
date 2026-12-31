@@ -6,6 +6,7 @@ import com.orderassistant.messaging.InboundContext
 import com.orderassistant.messaging.InboundMessageHandler
 import com.orderassistant.messaging.MessageLogRepository
 import org.slf4j.LoggerFactory
+import com.orderassistant.security.TenantContext
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.ObjectMapper
@@ -62,6 +63,12 @@ class WebhookProcessor(
             log.warn("Message {} for unknown phone number id {}; ignored", message.waMessageId, message.businessPhoneNumberId)
             return
         }
+        // Everything from here on is one shop's work, done as that shop's agent (Phase SEC): the database only
+        // shows this shop's rows and the agent may only do what an assistant may do.
+        TenantContext.asAgent(business.id) { handleForBusiness(message, business) }
+    }
+
+    private fun handleForBusiness(message: NormalizedMessage, business: com.orderassistant.domain.Business) {
         val (customer, logged) = tx.execute {
             val c = customers.upsert(business.id, message.customerUserId, message.customerPhone, message.customerName)
             c to messages.recordInbound(

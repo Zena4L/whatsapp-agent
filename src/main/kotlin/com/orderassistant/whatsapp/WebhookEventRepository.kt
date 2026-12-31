@@ -3,20 +3,22 @@ package com.orderassistant.whatsapp
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Repository
+import com.orderassistant.security.PlatformDb
 import java.time.Duration
 import java.util.UUID
 
 data class WebhookEvent(val id: UUID, val payload: String, val attempts: Int)
 
+/** The webhook queue holds deliveries for every shop, so all of it runs on the platform role (Phase SEC). */
 @Repository
 @Profile("!eval")
-class WebhookEventRepository(private val jdbc: JdbcClient) {
+class WebhookEventRepository(private val jdbc: JdbcClient, private val platform: PlatformDb) {
 
-    fun insert(source: String, payloadJson: String): UUID {
+    fun insert(source: String, payloadJson: String): UUID = platform.run {
         val id = UUID.randomUUID()
         jdbc.sql("INSERT INTO webhook_event (id, source, payload) VALUES (:id, :source, CAST(:payload AS jsonb))")
             .param("id", id).param("source", source).param("payload", payloadJson).update()
-        return id
+        id
     }
 
     /**
@@ -24,7 +26,7 @@ class WebhookEventRepository(private val jdbc: JdbcClient) {
      * The claim is a single UPDATE, so it holds after the statement commits (unlike a bare SELECT ... FOR UPDATE).
      * An expired lease means the previous worker died mid-event; the event is taken over.
      */
-    fun claimNext(maxAttempts: Int, lease: Duration): WebhookEvent? =
+    fun claimNext(maxAttempts: Int, lease: Duration): WebhookEvent? = platform.run {
         jdbc.sql(
             """
             UPDATE webhook_event SET locked_until = now() + make_interval(secs => :lease)
@@ -40,8 +42,9 @@ class WebhookEventRepository(private val jdbc: JdbcClient) {
         ).param("max", maxAttempts).param("lease", lease.toMillis() / 1000.0)
             .query { rs, _ -> WebhookEvent(rs.getObject("id", UUID::class.java), rs.getString("payload"), rs.getInt("attempts")) }
             .optional().orElse(null)
+    }
 
-    fun markDone(id: UUID) {
+    fun markDone(id: UUID) = platform.run {
         jdbc.sql(
             """
             UPDATE webhook_event
@@ -49,13 +52,14 @@ class WebhookEventRepository(private val jdbc: JdbcClient) {
             WHERE id = :id
             """.trimIndent(),
         ).param("id", id).update()
+        Unit
     }
 
     /**
      * Records a failed attempt and schedules the next one after [backoff] x 2^(attempts so far).
      * Returns true when this was the last attempt and the event is now FAILED.
      */
-    fun markAttemptFailed(id: UUID, error: String, maxAttempts: Int, backoff: Duration): Boolean =
+    fun markAttemptFailed(id: UUID, error: String, maxAttempts: Int, backoff: Duration): Boolean = platform.run {
         jdbc.sql(
             """
             UPDATE webhook_event
@@ -68,4 +72,5 @@ class WebhookEventRepository(private val jdbc: JdbcClient) {
         ).param("id", id).param("error", error.take(2000)).param("max", maxAttempts)
             .param("backoff", backoff.toMillis() / 1000.0)
             .query(String::class.java).single() == "FAILED"
+    }
 }

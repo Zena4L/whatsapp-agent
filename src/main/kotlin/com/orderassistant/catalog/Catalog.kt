@@ -22,7 +22,17 @@ data class Catalog(
     val currency: String,
     val deliveryAreas: List<String> = emptyList(),
     val products: List<Product>,
+    /** Where the shop sells and what its customers speak; filled into the prompts (Phase S, per business). */
+    val country: String = "Ghana",
+    val languages: List<String> = listOf("English", "Twi", "Ghanaian Pidgin"),
 ) {
+    /** "English, Twi and Ghanaian Pidgin". */
+    fun languagesText(): String = when (languages.size) {
+        0 -> "English"
+        1 -> languages[0]
+        else -> languages.dropLast(1).joinToString(", ") + " and " + languages.last()
+    }
+
     fun product(id: String?): Product? = products.firstOrNull { it.id == id }
 
     /** Compact text for LLM prompts: ids, names, options. No prices (the LLM never decides them). */

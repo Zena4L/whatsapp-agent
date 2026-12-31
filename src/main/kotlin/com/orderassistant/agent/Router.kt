@@ -1,5 +1,7 @@
 package com.orderassistant.agent
 
+import com.orderassistant.delivery.DeliveryChoice
+import com.orderassistant.delivery.DeliveryResolver
 import com.orderassistant.intent.CatalogResolver
 import com.orderassistant.intent.CustomerIntent
 import com.orderassistant.intent.IntentType
@@ -59,6 +61,9 @@ object Router {
     ): TurnAnalysis {
         if (confidence < MIN_CONFIDENCE) return result(Route.CLARIFY, Missing.Unclear, null)
         val missing = firstMissing(intent, shop)
+        if ((missing == Missing.Location || missing is Missing.NotServed) && shop.deliversNowhere) {
+            return result(Route.HAND_OFF, null, "The shop has no delivery set up")
+        }
         return if (missing == null) result(Route.PROPOSE_ORDER, null, null) else result(Route.CLARIFY, missing, null)
     }
 
@@ -77,8 +82,11 @@ object Router {
             val available = variant?.available ?: 0
             if (available < item.qty) return Missing.Stock(i, product.code, variant?.colour, variant?.size, available)
         }
-        if (shop.zone(intent.deliveryLocation) == null) return Missing.Location
-        return null
+        return when (val delivery = shop.delivery(intent.deliveryLocation)) {
+            null -> Missing.Location
+            is DeliveryChoice.NotServed -> Missing.NotServed(delivery.place?.label ?: delivery.address)
+            is DeliveryChoice.Priced -> null
+        }
     }
 
     /** Priced lines for a complete order (call only when [firstMissing] is null). Prices come from the shop. */
@@ -109,11 +117,14 @@ object Drafts {
      */
     fun answerAsked(draft: CustomerIntent, asked: Asked, text: String, shop: ShopContext): CustomerIntent? {
         val said = text.trim().trimEnd('.', '!', '?').trim()
-        if (said.isEmpty() || said.length > 40) return null
+        // Addresses are longer than a size or colour ("House 12, near the post office, Asafo, Kumasi").
+        val maxLength = if (asked.field == Field.LOCATION) DeliveryResolver.MAX_ADDRESS else 40
+        if (said.isEmpty() || said.length > maxLength) return null
         val item = draft.items.getOrNull(asked.itemIndex)
         val product = item?.let { shop.product(it.productId) }
         val value = when (asked.field) {
-            Field.LOCATION -> shop.zone(said)?.name
+            // An address naming a place we recognise, kept as written; the fee comes later from the shop's rules.
+            Field.LOCATION -> DeliveryResolver.recognised(said, shop)
             Field.COLOUR -> product?.colours?.singleOrNull { it.equals(said, ignoreCase = true) }
             Field.SIZE -> product?.sizes?.singleOrNull { CatalogResolver.sizeKey(it) == CatalogResolver.sizeKey(said) }
             Field.PRODUCT -> shop.products.singleOrNull { p ->

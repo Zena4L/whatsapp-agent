@@ -24,8 +24,16 @@ class ReplyComposer(private val shop: ShopContext) {
         buildString {
             appendLine("Here is your order:")
             order.lines.forEach { appendLine("• ${line(it)} — ${money(it.unitPriceMinor * it.qty)}") }
-            appendLine("Delivery to ${order.deliveryLocation}${order.deliveryTimeText?.let { " ($it)" } ?: ""}: ${money(order.deliveryFeeMinor)}")
-            appendLine("Total: ${money(order.totalMinor)}")
+            appendLine("Deliver to: ${order.deliveryLocation}${order.deliveryTimeText?.let { " ($it)" } ?: ""}")
+            if (order.deliveryByBus) {
+                if (order.deliveryFeeMinor > 0) appendLine("Sent by bus: ${money(order.deliveryFeeMinor)} to take it to the bus station")
+                else appendLine("Sent by bus: we take it to the bus station for free")
+                appendLine("Total: ${money(order.totalMinor)}")
+                appendLine("You pay the bus or driver when it arrives (not included).")
+            } else {
+                appendLine("Delivery: ${money(order.deliveryFeeMinor)}")
+                appendLine("Total: ${money(order.totalMinor)}")
+            }
             append("Shall I confirm it?")
         },
         listOf(
@@ -37,7 +45,8 @@ class ReplyComposer(private val shop: ShopContext) {
 
     fun confirmResult(result: ConfirmResult): TextReply = when (result) {
         is ConfirmResult.Confirmed -> TextReply(
-            "Your order is confirmed ✅ Total: ${money(result.order.totalMinor)}. ${shop.business.name} will send you payment details shortly. Thank you!",
+            "Your order is confirmed ✅ Total: ${money(result.order.totalMinor)}" +
+                "${if (result.order.deliveryByBus) " (plus the bus fare, paid on arrival)" else ""}. ${shop.business.name} will send you payment details shortly. Thank you!",
             ReplyTopic(orderId = result.order.id),
         )
         is ConfirmResult.AlreadyConfirmed -> TextReply(
@@ -58,7 +67,7 @@ class ReplyComposer(private val shop: ShopContext) {
     )
 
     /** Asks about exactly one missing thing (P3.4 clarify), with tap-to-choose options where there are any. */
-    fun clarify(missing: Missing): AssistantMessageWithAsked = when (missing) {
+    fun clarify(missing: Missing, again: Boolean = false): AssistantMessageWithAsked = when (missing) {
         Missing.Unclear -> AssistantMessageWithAsked(
             TextReply("Sorry, I didn't quite get that. Which item would you like, and in what colour and size?"), null,
         )
@@ -108,12 +117,39 @@ class ReplyComposer(private val shop: ShopContext) {
             }
             reply
         }
-        Missing.Location -> AssistantMessageWithAsked(
-            list("Where should we deliver to?", "Choose area", shop.zones.map { z ->
-                ListRow(ListPick.id(Field.LOCATION, 0, z.name), z.name, "Delivery ${money(z.feeMinor)}")
-            }, moreHint = "If your area isn't listed, type it."),
+        Missing.Location -> {
+            val head = if (again) "Sorry, I couldn't read that address. " else ""
+            val where = when {
+                shop.nationwide && shop.areas.isNotEmpty() -> " We deliver ourselves to ${areasText()}; anywhere else in Ghana goes by bus."
+                shop.nationwide -> ""
+                else -> " We deliver to ${areasText()}."
+            }
+            AssistantMessageWithAsked(
+                TextReply(
+                    "${head}What's your delivery address?$where Please include the town and a landmark " +
+                        "(e.g. Adum, near Kejetia market, Kumasi), or send your location 📍.",
+                ),
+                Asked(Field.LOCATION),
+            )
+        }
+        is Missing.NotServed -> AssistantMessageWithAsked(
+            TextReply(
+                "Sorry, ${shop.business.name} only delivers to ${areasText()}, so we can't deliver to ${missing.place.take(60)}. " +
+                    "Please send an address in one of those areas, or say \"talk to the seller\" and they'll help you.",
+            ),
             Asked(Field.LOCATION),
         )
+    }
+
+    /** "Osu (GHS 20), Madina (GHS 25) and Tema (GHS 30)": the shop's own areas with their fees, from the database. */
+    private fun areasText(): String {
+        val names = shop.areas.take(10).map { "${it.name} (${money(it.feeMinor)})" }
+        val more = if (shop.areas.size > 10) " and more" else ""
+        return when (names.size) {
+            0 -> "no areas yet"
+            1 -> names[0] + more
+            else -> names.dropLast(1).joinToString(", ") + (if (more.isEmpty()) " and " + names.last() else ", " + names.last() + more)
+        }
     }
 
     fun orderStatus(orders: List<OrderView>): TextReply {
@@ -169,7 +205,7 @@ class ReplyComposer(private val shop: ShopContext) {
     private fun list(text: String, label: String, rows: List<ListRow>, product: ShopProduct? = null, moreHint: String? = null): AssistantMessageBase {
         if (rows.isEmpty()) return TextReply(text, ReplyTopic(productId = product?.id))
         val shown = rows.take(10).map { it.copy(title = it.title.take(24), description = it.description?.take(72)) }
-        val hint = moreHint ?: if (rows.size > 10) "Or type it if you don't see it." else null
+        val hint = (moreHint ?: if (rows.size > 10) "Or type it if you don't see it." else null)?.ifEmpty { null }
         return ListReply(
             listOfNotNull(text, hint).joinToString("\n"), label.take(20),
             listOf(ListSection(label.take(24), shown)), ReplyTopic(productId = product?.id),

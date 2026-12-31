@@ -56,6 +56,16 @@ class InboundNormalizer {
                     )
                     else -> base
                 }
+                "location" -> {
+                    val loc = msg.location
+                    if (loc?.latitude == null || loc.longitude == null) base
+                    else base.copy(
+                        modality = Modality.LOCATION,
+                        // Text so the conversation and the message log show something readable.
+                        text = "📍 " + (listOfNotNull(loc.name, loc.address).joinToString(", ").ifBlank { "Shared location" }),
+                        location = com.orderassistant.delivery.Pin(loc.latitude, loc.longitude, loc.name, loc.address),
+                    )
+                }
                 "button" -> base.copy(modality = Modality.BUTTON_REPLY, text = msg.button?.text, replyId = msg.button?.payload)
                 else -> base
             }

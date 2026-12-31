@@ -8,6 +8,9 @@ spring:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5434/orderassistant}
     username: ${POSTGRES_USER:orderassistant}
     password: ${POSTGRES_PASSWORD:orderassistant}
+    hikari:
+      # Phase SEC.2: app connections run as oa_app, subject to Row-Level Security (V5). Flyway runs as the owner.
+      connection-init-sql: SET ROLE oa_app
 
 app:
   whatsapp:
@@ -27,6 +30,10 @@ app:
     answer-role: best
     think-on-retry: true              # thinking off by default; on only to retry an unclear message (P3.7)
     draft-max-age: 24h
+  console:
+    encryption-key: ${APP_ENCRYPTION_KEY:}            # base64 of 32 bytes; encrypts sellers' WhatsApp tokens
+    manual-connect-enabled: ${CONSOLE_MANUAL_CONNECT:true}  # dev/pilot: paste a phone number id + token
+    meta-app-id: ${META_APP_ID:}                       # Embedded Signup; blank until we are a Tech Provider
   dev:
     seed-phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
     seed-catalog: ${DEV_SEED_CATALOG:}   # e.g. eval/catalog.json: fills the dev shop if it has no products

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Connect WhatsApp · Order Assistant</title></head>
+<body>
+<section>
+  <div class="page-head">
+    <h1>Connect your WhatsApp number</h1>
+    <p>Your assistant answers on your own business number, through the official WhatsApp Business Platform.</p>
+  </div>
+
+  <div class="card success" th:if="${account}">
+    <div class="card-head">
+      <div>
+        <h2>Number connected</h2>
+        <p th:text="${account.displayPhone} ?: 'Your number'">+233 ...</p>
+      </div>
+      <span class="badge brand" th:text="${account.connectedVia == 'MANUAL'} ? 'Connected by hand' : 'Connected with Facebook'">Connected</span>
+    </div>
+    <p class="small muted">Phone number id <span class="mono" th:text="${account.phoneNumberId}"></span>
+      · <span th:text="${account.hasOwnToken} ? 'uses its own access token' : 'uses the server\'s access token'"></span></p>
+    <div class="row"><a class="btn btn-primary" th:href="@{/console/profile}">Next: shop profile</a></div>
+  </div>
+
+  <div class="stack" th:unless="${account}">
+    <div class="cols even">
+      <div class="card choice" th:classappend="${!embeddedSignupReady} ? 'disabled'">
+        <div class="card-head">
+          <div>
+            <h2>Connect with Facebook</h2>
+            <p>Log in with Facebook, pick your business and your number. Takes about two minutes.</p>
+          </div>
+          <span class="badge" th:unless="${embeddedSignupReady}">Coming soon</span>
+        </div>
+        <button class="btn btn-facebook" type="button" th:disabled="${!embeddedSignupReady}" aria-describedby="fb-note">Continue with Facebook</button>
+        <p class="hint" id="fb-note" th:unless="${embeddedSignupReady}">Waiting for Meta to approve us as a technology provider. Until then, we connect numbers with you.</p>
+      </div>
+
+      <div class="card choice">
+        <div class="card-head">
+          <div>
+            <h2>We connect it with you</h2>
+            <p>We call you and set it up together on a short video call. You'll need your Facebook login and the phone with the number.</p>
+          </div>
+          <span class="badge warn" th:if="${profile.connectRequestedAt}">Requested</span>
+        </div>
+        <form method="post" th:action="@{/console/connect/request}" th:unless="${profile.connectRequestedAt}">
+          <button class="btn btn-secondary" type="submit">Ask us to connect it</button>
+        </form>
+        <p class="hint" th:if="${profile.connectRequestedAt}">We have your request and will be in touch. You can set up the rest of your shop now.</p>
+      </div>
+    </div>
+
+    <div class="card" th:if="${manualConnect}">
+      <div class="card-head">
+        <div>
+          <h2>Connect by hand</h2>
+          <p>For testing: paste the details from the API Setup page of your Meta app.</p>
+        </div>
+        <span class="badge">Developers</span>
+      </div>
+      <form method="post" th:action="@{/console/connect/manual}" class="stack">
+        <div class="fields">
+          <div class="field">
+            <label for="phoneNumberId">Phone number id</label>
+            <input id="phoneNumberId" name="phoneNumberId" type="text" inputmode="numeric" required>
+          </div>
+          <div class="field">
+            <label for="displayPhone">Phone number <span class="muted">(optional)</span></label>
+            <input id="displayPhone" name="displayPhone" type="tel" placeholder="+233 24 123 4567">
+          </div>
+          <div class="field wide">
+            <label for="accessToken">Access token <span class="muted">(optional)</span></label>
+            <input id="accessToken" name="accessToken" type="password" autocomplete="off" aria-describedby="token-hint">
+            <span class="hint" id="token-hint">Stored encrypted. Leave empty to send with the server's own token.</span>
+          </div>
+        </div>
+        <div class="row"><button class="btn btn-primary" type="submit">Connect number</button></div>
+      </form>
+    </div>
+
+    <div class="row"><a class="btn btn-ghost" th:href="@{/console/profile}">Skip for now: set up my shop</a></div>
+  </div>
+</section>
+</body>
+</html>

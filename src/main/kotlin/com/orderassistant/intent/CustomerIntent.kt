@@ -40,7 +40,7 @@ data class RequestedItem(
 data class CustomerIntent(
     val intent: IntentType,
     val items: List<RequestedItem> = emptyList(),
-    @field:JsonPropertyDescription("Delivery place as said, e.g. Madina. null if not said")
+    @field:JsonPropertyDescription("Delivery address or place as the customer wrote it, e.g. Madina, or Adum, near Kejetia market, Kumasi. null if not said")
     val deliveryLocation: String? = null,
     @field:JsonPropertyDescription("Delivery day/time as said, e.g. Saturday afternoon. null if not said")
     val deliveryTime: String? = null,

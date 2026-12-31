@@ -67,7 +67,7 @@ class WebhookIntegrationTest {
     }
 
     @Autowired lateinit var mvc: MockMvc
-    @Autowired lateinit var jdbc: JdbcClient
+    private val jdbc: JdbcClient by lazy { com.orderassistant.ownerJdbc(postgres) }
     @Autowired lateinit var processor: WebhookProcessor
     @Autowired lateinit var businesses: BusinessRepository
     @Autowired lateinit var events: WebhookEventRepository
@@ -205,13 +205,16 @@ class WebhookIntegrationTest {
         deliver(fixture("text"))
         drain()
         val id = jdbc.sql("SELECT id FROM message_log WHERE direction = 'IN'").query(java.util.UUID::class.java).single()
-        assertFalse(messages.claim(id, Duration.ofMinutes(5)), "already handled")
+        val shop = businesses.findByPhoneNumberId("PHONE_NUMBER_ID")!!.id
+        com.orderassistant.security.TenantContext.asAgent(shop) {
+            assertFalse(messages.claim(id, Duration.ofMinutes(5)), "already handled")
 
-        jdbc.sql("UPDATE message_log SET handled_at = NULL").update()
-        assertTrue(messages.claim(id, Duration.ofMinutes(5)))
-        assertFalse(messages.claim(id, Duration.ofMinutes(5)), "held by the first claim")
-        messages.release(id)
-        assertTrue(messages.claim(id, Duration.ofMinutes(5)))
+            jdbc.sql("UPDATE message_log SET handled_at = NULL").update()
+            assertTrue(messages.claim(id, Duration.ofMinutes(5)))
+            assertFalse(messages.claim(id, Duration.ofMinutes(5)), "held by the first claim")
+            messages.release(id)
+            assertTrue(messages.claim(id, Duration.ofMinutes(5)))
+        }
     }
 
     @Test

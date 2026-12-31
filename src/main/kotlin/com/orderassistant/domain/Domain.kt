@@ -10,6 +10,12 @@ data class Business(
     val name: String,
     val whatsappPhoneNumberId: String?,
     val currency: String = "GHS",
+    /** Where the shop sells; goes into the prompts (Phase S, G2). */
+    val country: String = "Ghana",
+    /** Languages customers write in; goes into the prompts. */
+    val languages: List<String> = listOf("English", "Twi", "Ghanaian Pidgin"),
+    /** The seller's "go live" switch: the agent replies only when this is on (G3). */
+    val agentEnabled: Boolean = true,
 )
 
 data class Customer(

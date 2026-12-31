@@ -3,6 +3,9 @@ package com.orderassistant.whatsapp
 import com.orderassistant.agent.AgentProperties
 import com.orderassistant.agent.AgentRunner
 import com.orderassistant.catalog.Catalog
+import com.orderassistant.console.ConsoleProperties
+import com.orderassistant.console.TokenCipher
+import com.orderassistant.security.TenantContext
 import com.orderassistant.messaging.BusinessRepository
 import com.orderassistant.messaging.CustomerRepository
 import com.orderassistant.messaging.EchoHandler
@@ -26,26 +29,40 @@ import java.nio.file.Path
 @Configuration
 @Profile("!eval")
 @EnableScheduling
-@EnableConfigurationProperties(WhatsAppProperties::class, WebhookProperties::class, DevSeedProperties::class)
+@EnableConfigurationProperties(WhatsAppProperties::class, WebhookProperties::class, DevSeedProperties::class, ConsoleProperties::class)
 class WhatsAppConfig {
     private val log = LoggerFactory.getLogger(javaClass)
 
     @Bean fun signatureVerifier(props: WhatsAppProperties) = SignatureVerifier(props.appSecret)
 
-    @Bean fun whatsAppClient(props: WhatsAppProperties) = WhatsAppClient(props)
+    @Bean fun tokenCipher(console: ConsoleProperties) = TokenCipher(console.encryptionKey)
+
+    /** Sends with the business's own token when it connected one (Phase S, G1), else the global token. */
+    @Bean
+    fun whatsAppClient(props: WhatsAppProperties, accounts: WhatsAppAccountRepository, cipher: TokenCipher) =
+        WhatsAppClient(props, tokenFor = { phoneNumberId -> accounts.encryptedTokenFor(phoneNumberId)?.let(cipher::decrypt) })
 
     @Bean fun inboundNormalizer() = InboundNormalizer()
 
-    /** The Embabel agent when app.agent.enabled, else the Gate 2 echo when enabled, else log only. */
+    /**
+     * The Embabel agent when app.agent.enabled and the business has gone live (business.agent_enabled, Phase S),
+     * else the Gate 2 echo when enabled, else log only.
+     */
     @Bean
     @Primary
     fun inboundMessageHandler(
         props: WhatsAppProperties, agentProps: AgentProperties, client: WhatsAppClient, messages: MessageLogRepository,
         agentRunner: ObjectProvider<AgentRunner>,
-    ): InboundMessageHandler = when {
-        agentProps.enabled -> agentRunner.getObject()
-        props.echoEnabled -> EchoHandler(client, messages)
-        else -> LoggingHandler()
+    ): InboundMessageHandler {
+        val echo = EchoHandler(client, messages)
+        val logOnly = LoggingHandler()
+        return InboundMessageHandler { message, context ->
+            when {
+                agentProps.enabled && context.business.agentEnabled -> agentRunner.getObject().handle(message, context)
+                props.echoEnabled -> echo.handle(message, context)
+                else -> logOnly.handle(message, context)
+            }
+        }
     }
 
     @Bean
@@ -65,7 +82,9 @@ class WhatsAppConfig {
             log.info("Dev business ready: {} for phone number id {}", b.id, dev.seedPhoneNumberId)
             if (dev.seedCatalog.isNotBlank()) {
                 val catalog = Catalog.load(Path.of(dev.seedCatalog))
-                val seeded = shops.seedIfEmpty(b.id, catalog, dev.seedStock, dev.seedDeliveryFeeMinor, dev.seedDescription, dev.seedPolicies)
+                val seeded = TenantContext.asSystem(b.id) {
+                    shops.seedIfEmpty(b.id, catalog, dev.seedStock, dev.seedDeliveryFeeMinor, dev.seedDescription, dev.seedPolicies)
+                }
                 if (seeded) log.info("Dev shop seeded from {}: {} products, {} delivery areas", dev.seedCatalog, catalog.products.size, catalog.deliveryAreas.size)
             }
         }
