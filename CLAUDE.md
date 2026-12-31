@@ -34,7 +34,7 @@ docker compose up -d                     # Postgres + pgvector on localhost:5434
 java -jar target/whatsapp-order-assistant-0.1.0-SNAPSHOT.jar   # Embabel shell (interactive)
 ```
 
-The shell is interactive and ignores command-line arguments. To run a command from a script, pipe it in: `printf 'help\n' | java -jar target/...jar`. Program arguments are treated as shell commands, so pass settings as `-D` system properties (see `eval/run`).
+In interactive mode the shell ignores program arguments; with the shell's interactive mode off (the `eval` profile) it treats them as shell commands. So pass settings as `-D` system properties (see `eval/run`), and to run a shell command from a script, pipe it in: `printf 'help\n' | java -jar target/...jar`.
 
 Local ports: app 8081, Postgres 5434 (8080 and 5433 are used by another project on this machine).
 
