@@ -4,7 +4,7 @@
 <body>
 <section>
   <div class="page-head">
-    <h1>Shop rules</h1>
+    <h1>Settings</h1>
     <p>How your assistant handles orders. These rules are followed in code: prices, totals and payment details always come from here and your product list.</p>
   </div>
   <div class="cols">
@@ -64,10 +64,10 @@
           <div class="field"><label for="minimum">Minimum order <span class="muted">(optional)</span></label>
             <div class="input-prefix"><span th:text="${currency}">GHS</span><input id="minimum" name="minimum" type="text" inputmode="decimal" th:value="${form.minimum}" placeholder="None"></div>
             <span class="hint">Items only, before delivery.</span></div>
-          <div class="field"><label for="cut-off">Same-day cut-off <span class="muted">(optional)</span></label>
+          <div class="field"><label for="cut-off">Cut-off time <span class="muted">(optional)</span></label>
             <input id="cut-off" name="cut_off" type="time" th:value="${form.cutOff}">
             <span class="hint">Orders confirmed later go out the next day.</span></div>
-          <div class="field"><label for="auto-confirm">Confirm without asking under <span class="muted">(optional)</span></label>
+          <div class="field"><label for="auto-confirm">Auto-confirm under <span class="muted">(optional)</span></label>
             <div class="input-prefix"><span th:text="${currency}">GHS</span><input id="auto-confirm" name="auto_confirm_below" type="text" inputmode="decimal" th:value="${form.autoConfirmBelow}" placeholder="Always ask"></div>
             <span class="hint">Empty: the customer always taps "Yes, confirm".</span></div>
         </div>

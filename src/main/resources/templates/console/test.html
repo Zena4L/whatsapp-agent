@@ -30,7 +30,7 @@
         <form class="chat-input" data-chat-send method="post" th:action="@{/console/test/send}"
               hx-post="/console/test/send" hx-target="#typing" hx-swap="beforebegin" hx-indicator="#typing">
           <label class="sr-only" for="chat-text">Message</label>
-          <input id="chat-text" name="text" type="text" autocomplete="off" maxlength="1000" placeholder="Type a message as a customer" autofocus>
+          <input id="chat-text" name="text" type="text" autocomplete="off" maxlength="1000" placeholder="Message" data-autofocus>
           <th:block th:if="${voiceEnabled}">
             <span class="rec-status" data-rec-status><span class="rec-dot" aria-hidden="true"></span><span data-rec-time aria-hidden="true">0:00</span> Recording…</span>
             <span class="sr-only" data-rec-announce aria-live="polite"></span>

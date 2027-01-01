@@ -12,7 +12,7 @@
     <ul><li th:each="e : ${importErrors}" th:text="${e}"></li></ul>
   </div>
 
-  <div class="cols">
+  <div class="cols" th:classappend="${editing} ? 'editing'">
     <div class="stack">
       <div class="card">
         <div class="card-head">
@@ -25,8 +25,8 @@
         </div>
         <ul class="products" th:unless="${shop.products.isEmpty()}">
           <li class="product" th:each="p : ${shop.products}">
-            <div>
-              <img class="product-thumb" th:if="${withPhotos.contains(p.id)}" th:src="@{/console/products/{id}/photo(id=${p.id})}" alt="" width="48" height="48">
+            <img class="product-thumb" th:if="${withPhotos.contains(p.id)}" th:src="@{/console/products/{id}/photo(id=${p.id})}" alt="" width="48" height="48">
+            <div class="product-info">
               <div class="product-name" th:text="${p.name}">Name</div>
               <div class="product-meta">
                 <span th:each="o : ${p.options}" th:text="|${o.name}: ${#strings.listJoin(o.values, ', ')}|">Colour: Black</span>

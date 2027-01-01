@@ -95,7 +95,7 @@ data class RulesForm(
             val awayMessage = params["away_message"]?.trim()?.ifEmpty { null }
             if (awayMessage != null && awayMessage.length > ShopRules.MAX_AWAY_MESSAGE) return fail("Keep the away message under ${ShopRules.MAX_AWAY_MESSAGE} characters.")
             val minimum = amount("minimum", "Minimum order").getOrElse { return fail(it.message!!) } ?: 0
-            val autoBelow = amount("auto_confirm_below", "Confirm without asking under").getOrElse { return fail(it.message!!) }
+            val autoBelow = amount("auto_confirm_below", "Auto-confirm under").getOrElse { return fail(it.message!!) }
             val handOffAbove = amount("hand_off_above", "Orders from").getOrElse { return fail(it.message!!) }
             val cutOff = text("cut_off")?.let { runCatching { LocalTime.parse(it) }.getOrNull() ?: return fail("Cut-off time must be a time, like 10:00.") }
             val words = ShopAdminRepository.splitList(params["hand_off_words"]).map { it.take(40) }
@@ -111,7 +111,7 @@ data class RulesForm(
             val deposit = text("deposit_percent")?.let { it.toIntOrNull()?.takeIf { d -> d in 0..100 } ?: return fail("Deposit is a percent, from 0 to 100.") } ?: 0
             return when {
                 minimum < 0 -> fail("Minimum order can't be negative.")
-                autoBelow != null && autoBelow <= 0 -> fail("Confirm without asking under: more than 0, or leave it empty.")
+                autoBelow != null && autoBelow <= 0 -> fail("Auto-confirm under: more than 0, or leave it empty.")
                 handOffAbove != null && handOffAbove <= 0 -> fail("Orders from: more than 0, or leave it empty.")
                 autoBelow != null && handOffAbove != null && autoBelow > handOffAbove -> fail("Orders you check yourself can't be ones confirmed without asking.")
                 else -> Result.success(

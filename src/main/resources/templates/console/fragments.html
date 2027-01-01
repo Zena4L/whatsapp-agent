@@ -54,22 +54,50 @@
 
 <!-- Phase I: the shop's own pages, above the setup steps. -->
 <nav th:fragment="shopnav" class="shop-nav" aria-label="Shop">
-  <div class="steps-title">Shop</div>
   <ul class="navlist">
     <li><a class="nav" th:href="@{/console/overview}" th:classappend="${active == 'overview'} ? 'active'" th:attr="aria-current=${active == 'overview'} ? 'page' : null">Overview</a></li>
     <li><a class="nav" th:href="@{/console/conversations}" th:classappend="${active == 'conversations'} ? 'active'" th:attr="aria-current=${active == 'conversations'} ? 'page' : null">Conversations
       <span class="count" th:if="${needsReply != null and needsReply > 0}" th:text="${needsReply}" th:attr="aria-label=|${needsReply} waiting for you|">3</span></a></li>
     <li><a class="nav" th:href="@{/console/orders}" th:classappend="${active == 'orders'} ? 'active'" th:attr="aria-current=${active == 'orders'} ? 'page' : null">Orders</a></li>
+    <li><a class="nav" th:href="@{/console/catalog}" th:classappend="${active == 'catalog'} ? 'active'" th:attr="aria-current=${active == 'catalog'} ? 'page' : null">Products</a></li>
     <li><a class="nav" th:href="@{/console/customers}" th:classappend="${active == 'customers'} ? 'active'" th:attr="aria-current=${active == 'customers'} ? 'page' : null">Customers</a></li>
     <li><a class="nav" th:href="@{/console/insights}" th:classappend="${active == 'insights'} ? 'active'" th:attr="aria-current=${active == 'insights'} ? 'page' : null">Insights</a></li>
     <li><a class="nav" th:href="@{/console/settings}" th:classappend="${active == 'settings'} ? 'active'" th:attr="aria-current=${active == 'settings'} ? 'page' : null">Settings</a></li>
     <li><a class="nav" th:href="@{/console/messages}" th:classappend="${active == 'messages'} ? 'active'" th:attr="aria-current=${active == 'messages'} ? 'page' : null">Messages</a></li>
-    <li class="mobile-only"><a class="nav" th:href="@{/console/profile}">Setup</a></li>
   </ul>
 </nav>
 
+<!-- Phones: a fixed bar at the bottom (Overview, Chats, Orders, Products, More). "More" is a <details> sheet: no script. -->
+<nav th:fragment="tabbar" class="tabbar" aria-label="Shop">
+  <a class="tab" th:href="@{/console/overview}" th:classappend="${active == 'overview'} ? 'active'" th:attr="aria-current=${active == 'overview'} ? 'page' : null">
+    <span th:replace="~{console/icons :: home}"></span><span>Overview</span></a>
+  <a class="tab" th:href="@{/console/conversations}" th:classappend="${active == 'conversations'} ? 'active'" th:attr="aria-current=${active == 'conversations'} ? 'page' : null">
+    <span th:replace="~{console/icons :: chat}"></span><span>Chats</span>
+    <span class="count tab-count-dot" th:if="${needsReply != null and needsReply > 0}" th:text="${needsReply}" th:attr="aria-label=|${needsReply} waiting for you|">3</span></a>
+  <a class="tab" th:href="@{/console/orders}" th:classappend="${active == 'orders'} ? 'active'" th:attr="aria-current=${active == 'orders'} ? 'page' : null">
+    <span th:replace="~{console/icons :: receipt}"></span><span>Orders</span></a>
+  <a class="tab" th:href="@{/console/catalog}" th:classappend="${active == 'catalog'} ? 'active'" th:attr="aria-current=${active == 'catalog'} ? 'page' : null">
+    <span th:replace="~{console/icons :: box}"></span><span>Products</span></a>
+  <details class="more" th:with="inMore=${active == 'customers' or active == 'insights' or active == 'settings' or active == 'messages' or active == 'connect' or active == 'profile' or active == 'test'}">
+    <summary class="tab" th:classappend="${inMore} ? 'active'"><span th:replace="~{console/icons :: more}"></span><span>More</span></summary>
+    <div class="more-sheet">
+      <a th:href="@{/console/customers}" th:classappend="${active == 'customers'} ? 'active'">Customers</a>
+      <a th:href="@{/console/insights}" th:classappend="${active == 'insights'} ? 'active'">Insights</a>
+      <a th:href="@{/console/settings}" th:classappend="${active == 'settings'} ? 'active'">Settings</a>
+      <a th:href="@{/console/messages}" th:classappend="${active == 'messages'} ? 'active'">Messages</a>
+      <a th:href="@{/console/test}" th:classappend="${active == 'connect' or active == 'profile' or active == 'test'} ? 'active'"
+         th:text="|Setup: ${status.stepsDone} of 4 done|">Setup</a>
+      <form method="post" th:action="@{/console/logout}"><button type="submit">Log out</button></form>
+    </div>
+  </details>
+</nav>
+
 <div th:fragment="steps(oob)" id="steps" th:attr="hx-swap-oob=${oob} ? 'true' : null">
-    <div class="steps-title" th:text="${status.live} ? 'Setup' : 'Set up your assistant'">Set up your assistant</div>
+  <a class="setup-link" th:if="${status.live}" th:classappend="${active == 'connect' or active == 'profile' or active == 'test'} ? 'active'"
+     th:href="${!status.connected} ? @{/console/connect} : (${!status.profileDone} ? @{/console/profile} : @{/console/test})"
+     th:text="|Setup: ${status.stepsDone} of 4 done|">Setup: 3 of 4 done</a>
+  <th:block th:unless="${status.live}">
+    <div class="steps-title">Set up your assistant</div>
     <nav aria-label="Setup steps">
       <ol class="steps">
         <li><a class="step" th:href="@{/console/connect}" th:classappend="${active == 'connect' ? 'active ' : ''} + ${status.connected ? 'done' : ''}"
@@ -91,6 +119,7 @@
       </ol>
     </nav>
     <p class="steps-progress" th:text="|${status.stepsDone} of 4 steps done|">0 of 4 steps done</p>
+  </th:block>
 </div>
 
 <!-- The go-live checklist; re-sent out of band after each test turn. -->

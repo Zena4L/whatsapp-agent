@@ -5,11 +5,11 @@
 <body>
 <section class="stack">
   <div class="page-head wide">
-    <a class="small" th:href="@{/console/customers}">← Customers</a>
-    <div class="row cust-head">
+    <a class="back" th:href="@{/console/customers}">← Customers</a>
+    <div class="cust-head">
       <span class="avatar avatar-lg" aria-hidden="true" th:text="${initials}">KM</span>
       <div class="grow">
-        <div class="row"><h1 th:text="${c.name}">Kofi Mensah</h1>
+        <div class="title-row"><h1 th:text="${c.name}">Kofi Mensah</h1>
           <span class="badge" th:if="${badge != null}" th:classappend="${badgeTone}" th:text="${badge}">Repeat buyer</span></div>
         <p th:text="|${c.phone != null ? '+' + c.phone : 'No number'} · first message ${firstSeen}|">+233… · first message 2 Dec</p>
       </div>

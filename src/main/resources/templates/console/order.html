@@ -5,18 +5,20 @@
 <body>
 <section class="stack">
   <div class="page-head wide">
-    <a class="small" th:href="@{/console/orders}">← Orders</a>
-    <div class="row">
+    <a class="back" th:href="@{/console/orders}">← Orders</a>
+    <div class="title-row">
       <h1 th:text="|Order ${ref}|">Order #AB12CD</h1>
-      <span class="badge" th:classappend="|status-${o.status}|" th:text="${statusLabel}">Confirmed</span>
-      <span class="badge" th:if="${payment != null}" th:classappend="${paymentTone}" th:text="${payment}">Unpaid</span>
+      <span class="badges">
+        <span class="badge" th:classappend="|status-${o.status}|" th:text="${statusLabel}">Confirmed</span>
+        <span class="badge" th:if="${payment != null}" th:classappend="${paymentTone}" th:text="${payment}">Unpaid</span>
+      </span>
     </div>
     <p th:text="|${o.customer} · placed ${placed}|">Kofi · placed 2 Dec</p>
   </div>
 
-  <div class="cols">
+  <div class="cols order-cols">
     <div class="stack">
-      <div class="card">
+      <div class="card order-items">
         <h2>What they ordered</h2>
         <table class="t">
           <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Price</th></tr></thead>
@@ -72,7 +74,7 @@
     </div>
 
     <div class="stack">
-      <div class="card" th:if="${canSend or canDeliver or canCancel}">
+      <div class="card next-step" th:if="${canSend or canDeliver or canCancel}">
         <h2>Next step</h2>
         <p class="notice warn small" th:if="${payFirst and canSend}" th:text="|Your rule: orders are paid in full before they go out. ${left} still to pay.|">Your rule: paid in full first.</p>
         <p class="hint" th:unless="${windowOpen}">The customer last wrote more than 24 hours ago, so WhatsApp won't let us message them about this change.</p>

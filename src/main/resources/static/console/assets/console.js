@@ -43,7 +43,7 @@
     document.querySelectorAll('.bubble.pending').forEach(function (b) { b.remove(); });
     attachRecording();
     var input = document.querySelector('[data-chat-send] input[name="text"]');
-    if (input) input.focus();
+    if (input && (wide.matches || document.activeElement === input)) input.focus();
   });
   // Phase C.7: a test-chat photo carries the text box as its caption; the file input is cleared for the next one.
   document.addEventListener('htmx:configRequest', function (e) {
@@ -200,6 +200,21 @@
     setTimeout(function () {
       form.querySelectorAll('button[type="submit"], button:not([type])').forEach(function (b) { b.disabled = true; });
     }, 0);
+  });
+  // Test chat: put the cursor in the message box on wide screens only. On a phone that would scroll past the
+  // page heading and open the keyboard before the seller asked for it.
+  var wide = window.matchMedia('(min-width: 861px)');
+  document.addEventListener('DOMContentLoaded', function () {
+    var box = document.querySelector('[data-autofocus]');
+    if (box && wide.matches) box.focus({ preventScroll: true });
+  });
+  // The phone "More" sheet closes with Escape, and is closed again when coming Back to a page.
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    document.querySelectorAll('details.more[open]').forEach(function (d) { d.open = false; d.querySelector('summary').focus(); });
+  });
+  window.addEventListener('pageshow', function () {
+    document.querySelectorAll('details.more[open]').forEach(function (d) { d.open = false; });
   });
   // Coming back with the browser's Back button shows the page from cache: make its forms usable again.
   window.addEventListener('pageshow', function () {
