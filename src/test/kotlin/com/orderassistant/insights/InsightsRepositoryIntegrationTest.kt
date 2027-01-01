@@ -1,5 +1,7 @@
 package com.orderassistant.insights
 
+import com.embabel.common.ai.model.ModelProvider
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import com.orderassistant.asSeller
 import com.orderassistant.console.SellerPrincipal
 import com.orderassistant.ownerJdbc
@@ -32,6 +34,10 @@ import java.util.UUID
 @SpringBootTest
 @Testcontainers
 class InsightsRepositoryIntegrationTest {
+
+    // No Ollama in CI: Embabel refuses to start without a model, and these tests never call one.
+    @MockitoBean
+    lateinit var modelProvider: ModelProvider
 
     companion object {
         @Container

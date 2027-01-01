@@ -1,5 +1,7 @@
 package com.orderassistant.console
 
+import com.embabel.common.ai.model.ModelProvider
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import com.orderassistant.whatsapp.FakeGraphApi
 import com.orderassistant.whatsapp.SignatureVerifier
 import com.orderassistant.whatsapp.WebhookProcessor
@@ -45,6 +47,10 @@ import java.util.UUID
 @AutoConfigureMockMvc
 @Testcontainers
 class ConsoleIntegrationTest {
+
+    // No Ollama in CI: Embabel refuses to start without a model, and these tests never call one.
+    @MockitoBean
+    lateinit var modelProvider: ModelProvider
 
     companion object {
         const val SECRET = "test-app-secret"

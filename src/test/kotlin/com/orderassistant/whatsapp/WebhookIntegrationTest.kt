@@ -1,5 +1,7 @@
 package com.orderassistant.whatsapp
 
+import com.embabel.common.ai.model.ModelProvider
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import com.orderassistant.messaging.BusinessRepository
 import com.orderassistant.messaging.MessageLogRepository
 import org.junit.jupiter.api.AfterAll
@@ -34,6 +36,10 @@ import java.time.Duration
 @AutoConfigureMockMvc
 @Testcontainers
 class WebhookIntegrationTest {
+
+    // No Ollama in CI: Embabel refuses to start without a model, and these tests never call one.
+    @MockitoBean
+    lateinit var modelProvider: ModelProvider
 
     companion object {
         const val SECRET = "test-app-secret"
