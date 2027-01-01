@@ -50,6 +50,8 @@ class SecurityConfig {
                 it.requestMatchers("/webhooks/**").permitAll()
                 it.requestMatchers("/", "/console/login", "/console/signup", "/console/assets/**", "/site/**", "/webjars/**", "/error", "/favicon.svg", "/favicon.ico").permitAll()
                 it.requestMatchers("/console/**").hasRole("SELLER")
+                // P9.5a: the platform operator's pages (payment confirmations); OPERATOR is granted at login (SellerAccounts).
+                it.requestMatchers("/operator/**").hasAuthority(com.orderassistant.security.Authorities.OPERATOR)
                 it.anyRequest().denyAll()
             }
             .csrf { it.ignoringRequestMatchers("/webhooks/**").csrfTokenRequestHandler(csrfHandler) }

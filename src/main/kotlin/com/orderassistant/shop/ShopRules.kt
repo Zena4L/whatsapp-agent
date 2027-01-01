@@ -69,6 +69,10 @@ data class ShopRules(
     val pickupAddress: String? = null,
     /** "Last price?" (Phase C.8). */
     val haggling: Haggling = Haggling.FIXED,
+    /** P9.5a: the seller's switch for listening to voice notes; it works only on a plan with voice (Billing.voiceAllowed). */
+    val voiceNotes: Boolean = true,
+    /** P9.5a: the seller's switch for matching customers' photos to products. */
+    val photos: Boolean = true,
 ) {
     fun cutOffTime(): LocalTime? = cutOff?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
 

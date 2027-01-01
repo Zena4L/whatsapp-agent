@@ -43,10 +43,13 @@ class ConsoleShell(
     fun needsReply(businessId: UUID): Long = insights.needsReplyCount(businessId)
 }
 
-/** The shop name, setup status and unread count every console page shows. */
+/** The shop name, setup status, unread count and plan notice every console page shows. */
 @ControllerAdvice(annotations = [ConsolePage::class])
 @Profile("!eval")
-class ConsoleModelAdvice(private val admin: ShopAdminRepository, private val shell: ConsoleShell) {
+class ConsoleModelAdvice(
+    private val admin: ShopAdminRepository, private val shell: ConsoleShell,
+    private val billing: com.orderassistant.billing.BillingService,
+) {
 
     @ModelAttribute
     fun common(@AuthenticationPrincipal seller: SellerPrincipal?, model: Model) {
@@ -56,5 +59,7 @@ class ConsoleModelAdvice(private val admin: ShopAdminRepository, private val she
         model.addAttribute("shopName", profile.name)
         model.addAttribute("status", shell.status(seller.businessId, profile))
         model.addAttribute("needsReply", shell.needsReply(seller.businessId))
+        // P9.5a: 80% / 100% of AI replies, the trial or plan ending soon, or stopped ([com.orderassistant.billing.BillingNotice] or null).
+        model.addAttribute("billingNotice", billing.notice(seller.businessId))
     }
 }

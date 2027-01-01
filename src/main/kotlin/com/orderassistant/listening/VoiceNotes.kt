@@ -81,8 +81,12 @@ class VoiceNotes(
      * Listens to [audio] and saves the result. Throws [VoiceUnavailableException] when the listener itself failed,
      * so the caller can retry rather than tell the customer their note was unclear.
      */
-    fun hear(businessId: UUID, messageLogId: UUID, mediaId: String, mimeType: String?, audio: ByteArray, hint: String?): Heard {
-        if (!props.enabled) return Heard(null, 0, VoiceProblem.OFF)
+    fun hear(
+        businessId: UUID, messageLogId: UUID, mediaId: String, mimeType: String?, audio: ByteArray, hint: String?,
+        /** P9.5a: Billing.voiceAllowed for this shop (plan has voice and the seller's switch is on). */
+        allowed: Boolean = true,
+    ): Heard {
+        if (!props.enabled || !allowed) return Heard(null, 0, VoiceProblem.OFF)
         val heard = when {
             audio.isEmpty() -> Heard(null, 0, VoiceProblem.NO_SPEECH)
             audio.size > props.maxBytes -> Heard(null, 0, VoiceProblem.TOO_LONG)

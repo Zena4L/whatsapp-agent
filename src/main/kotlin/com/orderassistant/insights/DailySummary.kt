@@ -30,6 +30,8 @@ object DailySummary {
         val unpaidMinor: Long,
         val currency: String,
         val productNames: Map<String, String> = emptyMap(),
+        /** P9.5a: the plan warning (80% / 100% of AI replies, ending soon, stopped), or null. */
+        val planNotice: String? = null,
     )
 
     fun compose(i: Inputs): Summary {
@@ -49,7 +51,8 @@ object DailySummary {
             Money.format(i.today.revenueMinor, i.currency),
             if (i.unpaidOrders == 0L) "none" else "${count(i.unpaidOrders, "order")}, ${Money.format(i.unpaidMinor, i.currency)}",
             if (a.toSend == 0L) "none" else count(a.toSend, "order"),
-            if (waiting.isEmpty()) "Nothing else needs you." else "Needs you: " + waiting.joinToString("; ") + ".",
+            (if (waiting.isEmpty()) "Nothing else needs you." else "Needs you: " + waiting.joinToString("; ") + ".") +
+                (i.planNotice?.trim()?.takeIf { it.isNotEmpty() }?.let { " $it" } ?: ""),
         ).map(::oneLine)
         return Summary(params, fill(params))
     }

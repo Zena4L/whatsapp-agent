@@ -841,7 +841,9 @@ class ConsoleIntegrationTest {
     @Test
     fun `the landing page is public, CSP-safe, and links signed-in sellers back to their shop`() {
         val html = mvc.perform(get("/")).andExpect(status().isOk).andReturn().response.contentAsString
-        for (expected in listOf("Every chat becomes a confirmed order.", "/console/signup", "/console/login", "/site/landing.css", "Me pɛ sneakers")) {
+        for (expected in listOf("Every chat becomes a confirmed order.", "/console/signup", "/console/login", "/site/landing.css", "Me pɛ sneakers",
+            // P9.5: the plans from application.yml.
+            "id=\"pricing\"", "GHS 99", "GHS 249", "GHS 799", "2,000 AI replies a month", "free 14-day trial", "Top up GHS 50 for 300 more replies")) {
             assertTrue(html.contains(expected), "missing: $expected")
         }
         assertFalse(html.contains("style=\""), "inline styles break the CSP")

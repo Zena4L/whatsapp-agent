@@ -30,10 +30,14 @@ object Authorities {
     const val CHAT_REPLY = "CHAT_REPLY"
     /** Phase 5: only the payment provider's signed webhook gets this. Nobody has it yet. */
     const val ORDER_MARK_PAID = "ORDER_MARK_PAID"
+    /** P9.5a: see the shop's plan, claim a payment, switch voice notes and photos. */
+    const val BILLING_MANAGE = "BILLING_MANAGE"
+    /** P9.5a: the platform operator (emails in APP_OPERATOR_EMAILS): confirms or rejects sellers' payments. */
+    const val OPERATOR = "OPERATOR"
 
     val SELLER = listOf(
         "ROLE_SELLER", SHOP_EDIT, CATALOG_EDIT, SHOP_GO_LIVE, WHATSAPP_CONNECT, TEST_CHAT,
-        INSIGHTS_VIEW, ORDER_MANAGE, CUSTOMER_EDIT, CHAT_REPLY,
+        INSIGHTS_VIEW, ORDER_MANAGE, CUSTOMER_EDIT, CHAT_REPLY, BILLING_MANAGE,
     ).map(::SimpleGrantedAuthority)
     val AGENT = listOf("ROLE_AGENT", ORDER_PROPOSE, ORDER_CONFIRM, HANDOFF_CREATE).map(::SimpleGrantedAuthority)
     val SYSTEM = listOf("ROLE_SYSTEM").map(::SimpleGrantedAuthority)

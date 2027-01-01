@@ -56,7 +56,12 @@ class SettingsController(private val admin: ShopAdminRepository, private val bus
     @PostMapping
     fun save(@AuthenticationPrincipal seller: SellerPrincipal, flash: RedirectAttributes, @RequestParam params: Map<String, String>): String {
         RulesForm.parse(params).fold(
-            { admin.saveRules(seller.businessId, it); flash.addFlashAttribute("notice", "Saved your shop rules.") },
+            {
+                // P9.5a: the voice-note and photo switches are set on the Plan page; this form leaves them as they are.
+                val current = shops.rules(seller.businessId)
+                admin.saveRules(seller.businessId, it.copy(voiceNotes = current.voiceNotes, photos = current.photos))
+                flash.addFlashAttribute("notice", "Saved your shop rules.")
+            },
             { flash.addFlashAttribute("error", it.message) },
         )
         return "redirect:/console/settings"

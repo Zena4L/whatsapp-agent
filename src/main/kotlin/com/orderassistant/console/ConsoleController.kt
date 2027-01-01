@@ -74,6 +74,7 @@ class ConsoleController(
     private val customerPhotos: com.orderassistant.photos.CustomerPhotos,
     private val whatsApp: com.orderassistant.whatsapp.WhatsAppClient,
     private val whatsAppProps: com.orderassistant.whatsapp.WhatsAppProperties,
+    private val billing: com.orderassistant.billing.BillingService,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -427,7 +428,8 @@ class ConsoleController(
     fun test(@AuthenticationPrincipal seller: SellerPrincipal, model: Model): String {
         model.addAttribute("active", "test")
         model.addAttribute("history", testChat.history(seller.businessId, seller.userId))
-        model.addAttribute("voiceEnabled", voice.enabled)
+        // P9.5a: the record button shows only when this shop's voice notes are listened to (plan, switch and VOICE_ENABLED).
+        model.addAttribute("voiceEnabled", voice.enabled && billing.voiceAllowed(seller.businessId, shops.rules(seller.businessId)))
         model.addAttribute("voiceMaxSeconds", voice.maxSeconds)
         return "console/test"
     }
@@ -459,7 +461,7 @@ class ConsoleController(
             model.addAttribute("heard", heard?.transcript)
             model.addAttribute("heardIn", heard?.takeIf { h -> h.listenMs > 0 }?.let { h -> "%.1f s".format(h.listenMs / 1000.0) })
             model.addAttribute("heardProblem", when (heard?.problem) {
-                VoiceProblem.OFF -> "Voice notes are turned off (VOICE_ENABLED)"
+                VoiceProblem.OFF -> "Voice notes are off for this shop (plan or Plan page switch)"
                 VoiceProblem.TOO_LONG -> "Too long to listen to"
                 VoiceProblem.NO_SPEECH -> "Couldn't make out any words"
                 null -> if (heard == null) "Couldn't make out any words" else null

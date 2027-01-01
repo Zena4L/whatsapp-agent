@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Checkout · ChatCounter</title></head>
+<body>
+<section>
+  <!-- P9.5f: checkout. With BILLING_FAKE_CHECKOUT the "Pay" button starts the plan at once (no money moves); otherwise MoMo. -->
+  <div class="page-head">
+    <p><a th:href="@{/console/billing}">← Back to your plan</a></p>
+    <h1 th:text="${checkout.title}">Business plan</h1>
+  </div>
+  <div class="cols">
+    <div class="card stack" id="summary">
+      <div class="row between"><span>Total</span><strong class="plan-card-price" th:text="${checkout.amount}">GHS 249</strong></div>
+      <p th:text="${checkout.whatHappens}">Business starts as soon as you pay.</p>
+    </div>
+
+    <form class="card stack" id="pay" th:if="${fakeCheckout}" method="post" th:action="@{/console/billing/checkout}">
+      <div class="notice warn" role="note">Test payment: no money moves. This button only exists on a test server.</div>
+      <input type="hidden" name="kind" th:value="${checkout.kind}">
+      <input type="hidden" name="plan" th:if="${checkout.plan != null}" th:value="${checkout.plan.name()}">
+      <button class="btn btn-primary btn-block" type="submit" th:text="|Pay ${checkout.amount}|">Pay</button>
+    </form>
+
+    <div class="card stack" id="pay" th:if="${!fakeCheckout}">
+      <th:block th:if="${#strings.isEmpty(momoNumber)}">
+        <h2>Payments open soon</h2>
+        <p class="muted">We're not taking payments yet. Your free trial carries on until then.</p>
+      </th:block>
+      <th:block th:unless="${#strings.isEmpty(momoNumber)}">
+        <h2>Pay by Mobile Money</h2>
+        <ol class="stack-sm">
+          <li>Send <strong th:text="${checkout.amount}">GHS 249</strong> to <strong class="mono" th:text="${momoNumber}">024…</strong>.</li>
+          <li>Use the reference <strong class="mono" th:text="${reference}">CC-…</strong>.</li>
+          <li>Enter the transaction ID from your payment SMS below.</li>
+        </ol>
+        <form class="stack" method="post" th:action="@{/console/billing/paid}">
+          <input type="hidden" name="kind" th:value="${checkout.kind}">
+          <input type="hidden" name="plan" th:if="${checkout.plan != null}" th:value="${checkout.plan.name()}">
+          <div class="field"><label for="momo-ref">MoMo transaction ID</label>
+            <input id="momo-ref" name="momoRef" required minlength="4" maxlength="40" pattern="[A-Za-z0-9.\-]{4,40}" autocomplete="off"></div>
+          <button class="btn btn-primary" type="submit">I've paid</button>
+          <p class="hint">We check each payment by hand, usually within a few hours. If your period ends while we check, the assistant keeps going for up to 3 days.</p>
+        </form>
+      </th:block>
+    </div>
+  </div>
+</section>
+</body>
+</html>

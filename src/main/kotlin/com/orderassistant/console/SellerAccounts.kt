@@ -23,8 +23,11 @@ class SellerPrincipal(
     val email: String,
     val displayName: String,
     private var passwordHash: String?,
+    /** P9.5a: the platform operator (email listed in APP_OPERATOR_EMAILS): may confirm sellers' payments. */
+    val operator: Boolean = false,
 ) : UserDetails, CredentialsContainer, TenantPrincipal {
-    override fun getAuthorities(): Collection<GrantedAuthority> = Authorities.SELLER
+    override fun getAuthorities(): Collection<GrantedAuthority> =
+        if (operator) Authorities.SELLER + org.springframework.security.core.authority.SimpleGrantedAuthority(Authorities.OPERATOR) else Authorities.SELLER
     override fun getPassword(): String? = passwordHash
     override fun getUsername(): String = email
     override fun eraseCredentials() { passwordHash = null }
@@ -32,7 +35,13 @@ class SellerPrincipal(
 
 @Repository
 @Profile("!eval")
-class SellerUserRepository(private val jdbc: JdbcClient, private val platform: PlatformDb) {
+class SellerUserRepository(
+    private val jdbc: JdbcClient, private val platform: PlatformDb,
+    private val billing: com.orderassistant.billing.BillingProperties,
+) {
+    /** P9.5a: operator emails, compared ignoring case. */
+    private val operators: Set<String> by lazy { billing.operatorEmails.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet() }
+
 
     /** Login lookup: before sign-in there is no shop yet, so this runs on the platform role. */
     fun findByEmail(email: String): SellerPrincipal? = platform.run {
@@ -42,6 +51,7 @@ class SellerUserRepository(private val jdbc: JdbcClient, private val platform: P
                 SellerPrincipal(
                     rs.getObject("id", UUID::class.java), rs.getObject("business_id", UUID::class.java),
                     rs.getString("email"), rs.getString("display_name"), rs.getString("password_hash"),
+                    operator = rs.getString("email").trim().lowercase() in operators,
                 )
             }.optional().orElse(null)
     }
@@ -73,6 +83,8 @@ data class SignupForm(
     var password: String = "",
     /** Phase C.6: a [com.orderassistant.shop.ShopType] name; its preset fills the new shop's settings. */
     var shopType: String = "",
+    /** P9.5f: the plan picked on the landing page (STARTER, BUSINESS, PRO); every shop still starts on the free trial. */
+    var plan: String = "",
 )
 
 class SignupException(message: String) : RuntimeException(message)
@@ -82,6 +94,8 @@ class SignupException(message: String) : RuntimeException(message)
 @Profile("!eval")
 class SignupService(
     private val jdbc: JdbcClient, private val users: SellerUserRepository, private val encoder: PasswordEncoder, private val platform: PlatformDb,
+    private val plans: com.orderassistant.billing.Plans,
+    private val clock: com.orderassistant.billing.BillingClock,
 ) {
 
     /** Creates a new shop, and checks the email across all shops: platform role, one transaction. */
@@ -101,17 +115,28 @@ class SignupService(
         if (form.password.toByteArray(Charsets.UTF_8).size > MAX_PASSWORD_BYTES) throw SignupException("Use a password of at most $MAX_PASSWORD_BYTES characters.")
         val hash = encoder.encode(form.password)!!
         return try {
-            platform.run { create(com.orderassistant.agent.PromptText.clean(shopName, MAX_NAME), email, com.orderassistant.agent.PromptText.clean(form.displayName, MAX_NAME), hash, type) }
+            val next = com.orderassistant.billing.PlanCode.of(form.plan)?.takeIf { it.payable }
+            platform.run { create(com.orderassistant.agent.PromptText.clean(shopName, MAX_NAME), email, com.orderassistant.agent.PromptText.clean(form.displayName, MAX_NAME), hash, type, next) }
         } catch (e: DuplicateKeyException) {
             // Two sign-ups with the same email at the same moment: the unique index catches the second.
             throw SignupException(EMAIL_TAKEN)
         }
     }
 
-    private fun create(shopName: String, email: String, displayName: String, hash: String, type: com.orderassistant.shop.ShopType): SellerPrincipal {
+    private fun create(
+        shopName: String, email: String, displayName: String, hash: String, type: com.orderassistant.shop.ShopType,
+        next: com.orderassistant.billing.PlanCode?,
+    ): SellerPrincipal {
         if (users.emailTaken(email)) throw SignupException(EMAIL_TAKEN)
         val businessId = UUID.randomUUID()
-        jdbc.sql("INSERT INTO business (id, name, agent_enabled) VALUES (:id, :n, FALSE)").param("id", businessId).param("n", shopName).update()
+        // P9.5f: every new shop starts a free trial; a plan picked on the landing page is its next plan.
+        jdbc.sql("INSERT INTO business (id, name, agent_enabled, next_plan) VALUES (:id, :n, FALSE, :next)")
+            .param("id", businessId).param("n", shopName).param("next", next?.name).update()
+        val now = clock.now()
+        val trial = plans.of(com.orderassistant.billing.PlanCode.TRIAL)
+        com.orderassistant.billing.BillingSql.insertPeriod(jdbc, businessId,
+            com.orderassistant.billing.NewPeriod(trial.code, now, now.plus(java.time.Duration.ofDays(trial.days.toLong())), trial.replies))
+        com.orderassistant.billing.BillingSql.event(jdbc, businessId, "TRIAL_STARTED", next?.let { "next plan ${it.name}" }, "signup", now)
         com.orderassistant.shop.Presets.apply(jdbc, businessId, com.orderassistant.shop.Presets.of(type))
         val userId = users.insert(businessId, email, displayName, hash)
         return SellerPrincipal(userId, businessId, email, displayName.trim(), null)

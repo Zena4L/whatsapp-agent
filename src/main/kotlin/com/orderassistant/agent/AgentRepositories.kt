@@ -86,6 +86,13 @@ class HandoffRepository(private val jdbc: JdbcClient) {
             .param("id", UUID.randomUUID()).param("b", businessId).param("c", customerId)
             .param("m", messageLogId).param("r", reason).update()
     }
+
+    /** P9.5a: whether this customer already has an open handoff (not resolved yet). */
+    @PreAuthorize("@tenant.owns(#businessId)")
+    @Transactional(readOnly = true)
+    fun isOpen(businessId: UUID, customerId: UUID): Boolean =
+        jdbc.sql("SELECT EXISTS (SELECT 1 FROM handoff WHERE business_id = :b AND customer_id = :c AND resolved_at IS NULL)")
+            .param("b", businessId).param("c", customerId).query(Boolean::class.java).single()
 }
 
 /**

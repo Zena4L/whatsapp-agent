@@ -120,6 +120,19 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 .stat-strong { border: 2px solid var(--ink); padding: 15px; }
 .stat-n { font-weight: 800; font-size: 32px; line-height: 1.2; }
 
+/* Pricing (P9.5) */
+.pricing { display: flex; flex-direction: column; gap: 24px; }
+.plans { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
+.plan { padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+.plan-strong { border: 2px solid var(--ink); padding: 23px; }
+.plan-tag { align-self: flex-start; min-height: 30px; }
+.plan-tag-none { display: block; }
+.plan-price { display: flex; flex-direction: column; }
+.plan-amount { font-weight: 800; font-size: 34px; line-height: 1.1; letter-spacing: -0.02em; color: var(--ink); }
+.plan-replies { color: var(--ink); }
+.plan-features { margin: 0; padding: 16px 0 0; list-style: none; border-top: 1px solid var(--rule); display: flex; flex-direction: column; gap: 8px; font-size: 15px; color: var(--ink-2); }
+.plan-cta { margin-top: auto; width: 100%; }
+
 .faq { border-bottom: 1px solid var(--rule); }
 .faq details { border-top: 1px solid var(--rule); }
 .faq summary { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 24px 0;
@@ -158,6 +171,9 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
   .stat { padding: 12px; }
   .stat-strong { padding: 11px; }
   .stat-n { font-size: 24px; }
+  .plan { padding: 20px; }
+  .plan-strong { padding: 19px; }
+  .plan-tag-none { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

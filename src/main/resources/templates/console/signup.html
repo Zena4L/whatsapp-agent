@@ -7,8 +7,12 @@
     <h1>Create your shop</h1>
     <p class="muted">About ten minutes from here to your first test order.</p>
   </div>
+  <div class="notice ok" role="status" th:if="${chosenPlan}" id="chosen-plan">
+    You picked <strong th:text="${chosenPlan.label}">Business</strong>. You start with the <span th:text="${trialDays}">14</span>-day free trial;
+    pay for <span th:text="${chosenPlan.label}">Business</span> any time from your Plan page and it starts straight away.</div>
   <div class="notice error" role="alert" th:if="${error}" th:text="${error}"></div>
   <form method="post" th:action="@{/console/signup}" th:object="${form}">
+    <input type="hidden" th:field="*{plan}">
     <div class="field">
       <label for="shopName">Shop name</label>
       <input id="shopName" type="text" th:field="*{shopName}" placeholder="e.g. Ama's Closet" required autofocus>

@@ -56,6 +56,10 @@ class AgentRunner(
     private val photos: com.orderassistant.photos.CustomerPhotos? = null,
     /** SEC.8: per-customer and per-shop turn limits. */
     private val limiter: com.orderassistant.security.RateLimiter = com.orderassistant.security.RateLimiter(),
+    /** P9.5a: plan limits, voice per plan and usage metering; null in tests that don't need it. */
+    private val billing: com.orderassistant.billing.BillingService? = null,
+    /** P9.5a: opens the handoff when the plan stops the assistant. */
+    private val handoffs: HandoffRepository? = null,
 ) : InboundMessageHandler {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -75,7 +79,9 @@ class AgentRunner(
         limited: Boolean = true,
     ): List<AssistantMessage> {
         val shop = shops.load(context.business)
-        if (limited && overLimit(context)) {
+        // P9.5f: the plan decides the shop's turns per hour, and whether the assistant may answer at all.
+        val gate = if (limited) billing?.gate(context.business.id) else null
+        if (limited && overLimit(context, gate?.turnsPerHour ?: props.shopTurnsPerHour)) {
             log.info("Rate limit: message {} from customer {} not sent to the LLM", message.waMessageId, context.customer.id)
             if (!customers.botPaused(context.business.id, context.customer.id) && limiter.once("busy:${context.customer.id}", Duration.ofMinutes(1))) {
                 val turn = Turn(context.business, context.customer, message.capped(), context.messageLogId, shop,
@@ -88,6 +94,8 @@ class AgentRunner(
             }
             return emptyList()
         }
+        // P9.5a: over the plan's allowance, or the trial or period has ended: no listening, photo or LLM call.
+        gate?.stopReason?.let { reason -> return planStopped(message, context, shop, sender, reason) }
         // Listened to first, so a seller who took the chat over can read what the customer said.
         val (heardRaw, voiceResult) = listen(message, context, shop, heard)
         val heardMessage = heardRaw.capped()
@@ -110,6 +118,7 @@ class AgentRunner(
             outbox.add(reply)
             val sent = outbox.replies
             outbox.flush()
+            meter(context, voiceResult, photo)
             return sent
         }
         val trigger = trigger(turn, sender, voiceResult) ?: return emptyList()
@@ -140,13 +149,52 @@ class AgentRunner(
         }
         val sent = outbox.replies
         outbox.flush()
+        meter(context, voiceResult, photo)
         return sent
     }
 
+    /**
+     * P9.5a: the plan stopped the assistant ([reason]). The customer is told the seller will reply, and a handoff puts
+     * the chat in the seller's "Needs reply" list. Once per open handoff: later messages wait quietly for the seller.
+     */
+    private fun planStopped(message: NormalizedMessage, context: InboundContext, shop: ShopContext, sender: MessageSender, reason: String): List<AssistantMessage> {
+        log.info("Plan stopped the assistant for business {} ({}): message {} left for the seller", context.business.id, reason, message.waMessageId)
+        if (customers.botPaused(context.business.id, context.customer.id)) return emptyList()
+        val handoffRepo = handoffs ?: return emptyList()
+        if (handoffRepo.isOpen(context.business.id, context.customer.id)) return emptyList()
+        handoffRepo.open(context.business.id, context.customer.id, context.messageLogId, reason)
+        val turn = Turn(context.business, context.customer, message.capped(), context.messageLogId, shop,
+            states.load(context.business.id, context.customer.id, props.draftMaxAge))
+        val outbox = WhatsAppOutbox(sender, messages, turn)
+        outbox.add(ReplyComposer(shop).sellerWillReply())
+        val sent = outbox.replies
+        outbox.flush()
+        return sent
+    }
+
+    /**
+     * P9.5a: one REPLY usage event for the answered message (plus VOICE / PHOTO when those were used). Real customers
+     * only (the repository skips test-chat customers), idempotent per message. A failure here is logged, never thrown:
+     * the replies are already sent, and a retried turn would answer the customer twice.
+     */
+    private fun meter(context: InboundContext, voiceResult: Heard?, photo: com.orderassistant.photos.PhotoMatch?) {
+        val b = billing ?: return
+        val kinds = buildList {
+            add(com.orderassistant.billing.UsageKind.REPLY)
+            if (voiceResult != null && voiceResult.problem != VoiceProblem.OFF && voiceResult.problem != VoiceProblem.TOO_LONG) add(com.orderassistant.billing.UsageKind.VOICE)
+            if (photo != null) add(com.orderassistant.billing.UsageKind.PHOTO)
+        }
+        try {
+            b.record(context.business.id, context.messageLogId, kinds)
+        } catch (e: Exception) {
+            log.warn("Usage not recorded for message {}: {}", context.messageLogId, e.message)
+        }
+    }
+
     /** SEC.8: true when this customer or shop has started too many turns lately (each call counts one). */
-    private fun overLimit(context: InboundContext): Boolean {
+    private fun overLimit(context: InboundContext, shopTurnsPerHour: Int): Boolean {
         val customerOk = limiter.tryAcquire("customer:${context.customer.id}", props.customerTurnsPerMinute, Duration.ofMinutes(1))
-        val shopOk = customerOk && limiter.tryAcquire("shop:${context.business.id}", props.shopTurnsPerHour, Duration.ofHours(1))
+        val shopOk = customerOk && limiter.tryAcquire("shop:${context.business.id}", shopTurnsPerHour, Duration.ofHours(1))
         return !shopOk
     }
 
@@ -190,6 +238,9 @@ class AgentRunner(
     private fun listen(message: NormalizedMessage, context: InboundContext, shop: ShopContext, heard: Heard?): Pair<NormalizedMessage, Heard?> {
         if (heard != null || !message.isVoice() || !message.text.isNullOrBlank()) return message to heard
         val notes = voice?.takeIf { it.enabled } ?: return message to Heard(null, 0, VoiceProblem.OFF)
+        // P9.5a: only on a plan with voice, with the seller's switch on. Never downloaded otherwise.
+        val allowed = billing?.voiceAllowed(context.business.id, shop.rules) ?: true
+        if (!allowed) return message to Heard(null, 0, VoiceProblem.OFF)
         val mediaId = message.mediaId ?: return message to Heard(null, 0, VoiceProblem.NO_SPEECH)
         val result = notes.heardBefore(context.messageLogId) ?: run {
             val audio = try {
@@ -199,7 +250,7 @@ class AgentRunner(
             } catch (e: Exception) {
                 throw VoiceUnavailableException("Could not download voice note ${message.waMessageId}: ${e.message}", e)
             }
-            notes.hear(context.business.id, context.messageLogId, mediaId, audio.mimeType ?: message.mimeType, audio.bytes, VoiceNotes.hint(shop))
+            notes.hear(context.business.id, context.messageLogId, mediaId, audio.mimeType ?: message.mimeType, audio.bytes, VoiceNotes.hint(shop), allowed)
         }
         return message.copy(text = result.transcript) to result
     }
@@ -214,6 +265,8 @@ class AgentRunner(
     private fun look(message: NormalizedMessage, context: InboundContext, shop: ShopContext, seen: com.orderassistant.photos.PhotoMatch?): com.orderassistant.photos.PhotoMatch? {
         if (seen != null || message.modality != Modality.IMAGE) return seen
         val looker = photos?.takeIf { it.enabled } ?: return null
+        // P9.5a: the seller's photo switch.
+        if (billing?.photosAllowed(shop.rules) == false) return null
         val mediaId = message.mediaId ?: return null
         return looker.matchedBefore(context.messageLogId) ?: run {
             val image = try {

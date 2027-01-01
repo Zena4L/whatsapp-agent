@@ -72,6 +72,7 @@ class TestChatService(
     private val shops: ShopRepository,
     private val photos: com.orderassistant.photos.CustomerPhotos,
     private val agentProps: com.orderassistant.agent.AgentProperties,
+    private val billing: com.orderassistant.billing.BillingService,
 ) {
     /** SEC.8: test-chat turns per seller, so one browser tab can't keep the shared models busy. */
     private val limiter = com.orderassistant.security.RateLimiter()
@@ -120,9 +121,13 @@ class TestChatService(
         val customer = testCustomer(business.id, sellerId)
         val waMessageId = "console-in:${UUID.randomUUID()}"
         val logged = messages.recordInbound(business.id, customer.id, waMessageId, Modality.VOICE_NOTE.name, null, null, null)
-        val hint = TenantContext.asAgent(business.id) { VoiceNotes.hint(shops.load(business)) }
+        val (hint, allowed) = TenantContext.asAgent(business.id) {
+            val shop = shops.load(business)
+            // P9.5a: the same voice rule as WhatsApp: the plan has voice and the seller's switch is on.
+            VoiceNotes.hint(shop) to billing.voiceAllowed(business.id, shop.rules)
+        }
         val heard = try {
-            voice.hear(business.id, logged.id, "console:${UUID.randomUUID()}", mimeType, audio, hint)
+            voice.hear(business.id, logged.id, "console:${UUID.randomUUID()}", mimeType, audio, hint, allowed)
         } catch (e: Exception) {
             messages.markHandled(logged.id)
             throw e
@@ -143,7 +148,11 @@ class TestChatService(
         val logged = messages.recordInbound(business.id, customer.id, waMessageId, Modality.IMAGE.name, said, null, null)
         val seen = try {
             if (!photos.enabled) null
-            else TenantContext.asAgent(business.id) { photos.match(shops.load(business), logged.id, image, said) }
+            else TenantContext.asAgent(business.id) {
+                val shop = shops.load(business)
+                // P9.5a: the seller's photo switch.
+                if (billing.photosAllowed(shop.rules)) photos.match(shop, logged.id, image, said) else null
+            }
         } catch (e: Exception) {
             messages.markHandled(logged.id)
             throw e

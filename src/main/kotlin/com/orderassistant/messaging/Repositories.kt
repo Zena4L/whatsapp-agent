@@ -31,9 +31,15 @@ class BusinessRepository(private val jdbc: JdbcClient, private val platform: Pla
 
     /** Creates the business for a phone number id if missing; returns it either way. Dev seed: live from the start. */
     fun ensure(name: String, phoneNumberId: String): Business = platform.run {
-        jdbc.sql(
+        val id = UUID.randomUUID()
+        val created = jdbc.sql(
             "INSERT INTO business (id, name, whatsapp_phone_number_id, agent_enabled) VALUES (:id, :n, :p, TRUE) ON CONFLICT (whatsapp_phone_number_id) DO NOTHING",
-        ).param("id", UUID.randomUUID()).param("n", name).param("p", phoneNumberId).update()
+        ).param("id", id).param("n", name).param("p", phoneNumberId).update() == 1
+        // P9.5f: the dev shop starts a 14-day trial like any new shop (the 100 replies of application.yml's trial).
+        if (created) {
+            jdbc.sql("INSERT INTO subscription_period (id, business_id, plan, starts_at, ends_at, replies) VALUES (:id, :b, 'TRIAL', now(), now() + INTERVAL '14 days', 100)")
+                .param("id", UUID.randomUUID()).param("b", id).update()
+        }
         findByPhoneNumberId(phoneNumberId)!!
     }
 

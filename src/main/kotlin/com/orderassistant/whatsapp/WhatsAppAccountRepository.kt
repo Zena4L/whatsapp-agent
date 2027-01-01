@@ -26,7 +26,10 @@ class PhoneNumberTakenException(phoneNumberId: String) : RuntimeException("Phone
 /** A business's connected WhatsApp number and its encrypted token (Phase S, G1). */
 @Repository
 @Profile("!eval")
-class WhatsAppAccountRepository(private val jdbc: JdbcClient, private val platform: PlatformDb) {
+class WhatsAppAccountRepository(
+    private val jdbc: JdbcClient, private val platform: PlatformDb,
+    @org.springframework.beans.factory.annotation.Value("\${app.console.encryption-key:}") private val hashKey: String = "",
+) {
 
     @Transactional(readOnly = true)
     fun find(businessId: UUID): WhatsAppAccount? =
@@ -72,6 +75,34 @@ class WhatsAppAccountRepository(private val jdbc: JdbcClient, private val platfo
                 access_token_enc = EXCLUDED.access_token_enc, connected_via = EXCLUDED.connected_via, connected_at = now()
             """.trimIndent(),
         ).param("b", businessId).param("p", phoneNumberId).param("d", displayPhone).param("t", encryptedToken).param("v", via).update()
+        oneTrialPerNumber(businessId, phoneNumberId)
         Unit
+    }
+
+    /**
+     * P9.5f: one free trial per WhatsApp number. The first shop to connect a number keeps it; a later shop connecting
+     * the same number has its running trial ended, so it must choose a plan. Only a keyed hash of the number is kept.
+     */
+    private fun oneTrialPerNumber(businessId: UUID, phoneNumberId: String) {
+        val hash = numberHash(phoneNumberId, hashKey)
+        jdbc.sql("INSERT INTO trial_number (number_hash, business_id) VALUES (:h, :b) ON CONFLICT (number_hash) DO NOTHING")
+            .param("h", hash).param("b", businessId).update()
+        val first = jdbc.sql("SELECT business_id FROM trial_number WHERE number_hash = :h").param("h", hash).query(UUID::class.java).single()
+        if (first == businessId) return
+        val ended = jdbc.sql("UPDATE subscription_period SET ends_at = now() WHERE business_id = :b AND plan = 'TRIAL' AND starts_at < now() AND ends_at > now()")
+            .param("b", businessId).update()
+        if (ended > 0) {
+            jdbc.sql("INSERT INTO billing_event (id, business_id, kind, detail, actor) VALUES (:id, :b, 'TRIAL_ENDED', 'number already had a trial', 'system')")
+                .param("id", UUID.randomUUID()).param("b", businessId).update()
+        }
+    }
+
+    companion object {
+        /** HMAC-SHA256 of the Meta phone number id, keyed with the app's encryption key (a fixed dev key when unset). */
+        fun numberHash(phoneNumberId: String, key: String): String {
+            val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+            mac.init(javax.crypto.spec.SecretKeySpec(key.ifBlank { "chatcounter-dev-trial-key" }.toByteArray(), "HmacSHA256"))
+            return java.util.HexFormat.of().formatHex(mac.doFinal(phoneNumberId.trim().toByteArray()))
+        }
     }
 }

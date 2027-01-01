@@ -19,5 +19,7 @@ export WHATSAPP_EXTRA_MEDIA_HOSTS=localhost                        # media comes
 export LLM_CHEAPEST_MODEL="${LLM_CHEAPEST_MODEL:-gemma4-e4b-8k:latest}"
 export LLM_BEST_MODEL="${LLM_BEST_MODEL:-qwen3-8b-8k:latest}"
 export LISTENER_MODEL="${LISTENER_MODEL:-gemma4-e4b-8k:latest}"
+export BILLING_FAKE_CHECKOUT="${BILLING_FAKE_CHECKOUT:-true}"      # P9.5f: test payments start plans at once (no money moves)
+export BILLING_TEST_TOOLS="${BILLING_TEST_TOOLS:-true}"            # P9.5f: Plan page test buttons
 
 exec ./scripts/run-app.sh --server.address=127.0.0.1 --app.whatsapp.graph-base-url="http://localhost:${DEV_CHAT_GRAPH_PORT:-8099}" "$@"

@@ -64,6 +64,7 @@
     <li><a class="nav" th:href="@{/console/insights}" th:classappend="${active == 'insights'} ? 'active'" th:attr="aria-current=${active == 'insights'} ? 'page' : null">Insights</a></li>
     <li><a class="nav" th:href="@{/console/settings}" th:classappend="${active == 'settings'} ? 'active'" th:attr="aria-current=${active == 'settings'} ? 'page' : null">Settings</a></li>
     <li><a class="nav" th:href="@{/console/messages}" th:classappend="${active == 'messages'} ? 'active'" th:attr="aria-current=${active == 'messages'} ? 'page' : null">Messages</a></li>
+    <li><a class="nav" th:href="@{/console/billing}" th:classappend="${active == 'billing'} ? 'active'" th:attr="aria-current=${active == 'billing'} ? 'page' : null">Plan</a></li>
   </ul>
 </nav>
 
@@ -78,13 +79,14 @@
     <span th:replace="~{console/icons :: receipt}"></span><span>Orders</span></a>
   <a class="tab" th:href="@{/console/catalog}" th:classappend="${active == 'catalog'} ? 'active'" th:attr="aria-current=${active == 'catalog'} ? 'page' : null">
     <span th:replace="~{console/icons :: box}"></span><span>Products</span></a>
-  <details class="more" th:with="inMore=${active == 'customers' or active == 'insights' or active == 'settings' or active == 'messages' or active == 'connect' or active == 'profile' or active == 'test'}">
+  <details class="more" th:with="inMore=${active == 'customers' or active == 'insights' or active == 'settings' or active == 'messages' or active == 'billing' or active == 'connect' or active == 'profile' or active == 'test'}">
     <summary class="tab" th:classappend="${inMore} ? 'active'"><span th:replace="~{console/icons :: more}"></span><span>More</span></summary>
     <div class="more-sheet">
       <a th:href="@{/console/customers}" th:classappend="${active == 'customers'} ? 'active'">Customers</a>
       <a th:href="@{/console/insights}" th:classappend="${active == 'insights'} ? 'active'">Insights</a>
       <a th:href="@{/console/settings}" th:classappend="${active == 'settings'} ? 'active'">Settings</a>
       <a th:href="@{/console/messages}" th:classappend="${active == 'messages'} ? 'active'">Messages</a>
+      <a th:href="@{/console/billing}" th:classappend="${active == 'billing'} ? 'active'">Plan</a>
       <a th:href="@{/console/test}" th:classappend="${active == 'connect' or active == 'profile' or active == 'test'} ? 'active'"
          th:text="|Setup: ${status.stepsDone} of 4 done|">Setup</a>
       <form method="post" th:action="@{/console/logout}"><button type="submit">Log out</button></form>

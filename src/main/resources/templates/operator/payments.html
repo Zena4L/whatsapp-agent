@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- P9.5a placeholder: the UI refresh session replaces this (model attributes: OperatorController). -->
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head><meta charset="utf-8"><title>Payments · ChatCounter operator</title><link rel="stylesheet" th:href="@{/console/assets/console.css}"></head>
+<body>
+<main>
+  <h1>Payments to check</h1>
+  <p th:if="${notice}" th:text="${notice}"></p>
+  <p th:if="${error}" th:text="${error}"></p>
+  <p th:if="${#lists.isEmpty(payments)}">Nothing waiting.</p>
+  <table th:unless="${#lists.isEmpty(payments)}">
+    <tr th:each="p : ${payments}">
+      <td th:text="${p.shopName}">Shop</td>
+      <td th:text="${p.kind + (p.plan != null ? ' ' + p.plan : '')}">PLAN</td>
+      <td th:text="${p.amountMinor}">9900</td>
+      <td th:text="${p.momoRef}">REF</td>
+      <td>
+        <form method="post" th:action="@{/operator/payments/{id}/confirm(id=${p.id})}"><button type="submit">Confirm</button></form>
+        <form method="post" th:action="@{/operator/payments/{id}/reject(id=${p.id})}"><button type="submit">Reject</button></form>
+      </td>
+    </tr>
+  </table>
+</main>
+</body>
+</html>

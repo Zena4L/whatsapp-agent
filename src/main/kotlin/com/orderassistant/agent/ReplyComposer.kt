@@ -391,12 +391,13 @@ class ReplyComposer(private val shop: ShopContext) {
     fun busy(): TextReply = TextReply(say(MessageKey.BUSY))
 
     /** P4.1: a voice note longer than we listen to (app.voice.max-bytes). */
-    fun voiceTooLong(): TextReply = TextReply(
-        "Sorry, that voice note is too long for me. Could you send a shorter one, or type your order?",
-    )
+    fun voiceTooLong(): TextReply = TextReply(say(MessageKey.VOICE_TOO_LONG))
 
-    /** P4.1: listening is turned off for now (app.voice.enabled). */
-    fun voiceOff(): TextReply = TextReply("Sorry, I can't listen to voice notes right now. Please type your order and I'll help right away.")
+    /** P4.1: listening is turned off (app.voice.enabled), or P9.5a: the plan has no voice or the seller switched it off. */
+    fun voiceOff(): TextReply = TextReply(say(MessageKey.VOICE_OFF))
+
+    /** P9.5a: the plan stopped the assistant (allowance used up, or the trial or period ended); no LLM call is made. */
+    fun sellerWillReply(): TextReply = TextReply(say(MessageKey.SELLER_WILL_REPLY))
 
     fun handOff(): TextReply {
         val closed = if (!shop.isOpen) OpenHours.nextOpening(shop.hours, shop.now)?.let { " We're closed now and open again ${openingText(it)}." } ?: "" else ""

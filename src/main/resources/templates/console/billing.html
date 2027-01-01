@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{console/layout :: page(~{::title}, ~{::section})}">
+<head><title>Plan · ChatCounter</title></head>
+<body>
+<section>
+  <!-- P9.5f: working Plan page. The UI refresh session may restyle it; the model is documented on BillingController. -->
+  <div class="page-head">
+    <h1>Your plan</h1>
+    <p>What your assistant can do this month, and how to pay for the next one.</p>
+  </div>
+
+  <div class="notice warn" role="status" th:if="${clockShifted}">Test clock: billing is running ahead of the real date (BILLING_CLOCK_OFFSET).</div>
+  <div class="notice" th:if="${billingNotice}" th:classappend="${billingNotice.level.name() == 'INFO'} ? 'ok' : (${billingNotice.level.name() == 'STOPPED'} ? 'error' : 'warn')"
+       th:text="${billingNotice.text}">Notice</div>
+
+  <div class="cols">
+    <div class="stack">
+      <div class="card stack" id="current">
+        <div class="card-head between">
+          <div>
+            <div class="title-row"><h2 th:text="${currentPlan.label}">Free trial</h2>
+              <span class="badges">
+                <span class="badge status-CONFIRMED" th:if="${planActive and !grace}">Active</span>
+                <span class="badge warn" th:if="${grace}">Payment being checked</span>
+                <span class="badge status-CANCELLED" th:if="${!planActive}">Stopped</span></span></div>
+            <p th:if="${planActive}" th:text="|Until ${periodEndDay} (${meter.daysLeft} days left)|">Until Fri 15 Jan</p>
+            <p th:unless="${planActive}" th:text="|Ended ${periodEndDay}. Choose a plan below to turn the assistant back on.|">Ended</p>
+          </div>
+        </div>
+        <div th:if="${planActive}">
+          <div class="row between small"><span>AI replies</span>
+            <span class="num"><strong th:text="${#numbers.formatInteger(meter.used, 1, 'COMMA')}">0</strong> of <span th:text="${#numbers.formatInteger(meter.allowance, 1, 'COMMA')}">100</span></span></div>
+          <!-- A native bar: the console's Content-Security-Policy ignores inline style widths. -->
+          <progress class="meter" max="100" th:value="${meter.percent}" aria-label="AI replies used">0%</progress>
+          <p class="hint">Each reply the assistant sends counts once. Test-chat messages don't count.</p>
+        </div>
+        <div th:if="${!upcoming.isEmpty()}">
+          <h3 class="small">Paid and coming up</h3>
+          <ul class="stack-sm">
+            <li th:each="u : ${upcoming}" th:text="|${u.plan}: ${u.from} to ${u.to}|">Business: Fri 15 Jan to Sun 14 Feb</li>
+          </ul>
+        </div>
+        <div class="row" th:if="${canTopUp}">
+          <a class="btn btn-secondary btn-sm" th:href="@{/console/billing/checkout(kind='TOPUP')}" th:text="|Add ${topUpReplies} replies for ${topUpPrice}|">Top up</a>
+        </div>
+        <p class="small muted" th:if="${pendingCount > 0}" th:text="|${pendingCount} payment(s) being checked.|"></p>
+      </div>
+
+      <form class="card stack" method="post" th:action="@{/console/billing/next}" id="next">
+        <div class="card-head"><div><h2>When this period ends</h2>
+          <p>Nothing is charged automatically: pay for the next period any time before it ends and it starts right after.</p></div></div>
+        <div class="field"><label for="next-plan">Next plan</label>
+          <select id="next-plan" name="plan">
+            <option th:each="p : ${plans}" th:value="${p.code.name()}" th:text="${p.label}" th:selected="${nextPlan == p.code}">Business</option>
+            <option value="NONE" th:selected="${nextPlan != null and nextPlan.name() == 'NONE'}">Don't renew</option>
+          </select></div>
+        <div class="row"><button class="btn btn-secondary" type="submit">Save</button></div>
+      </form>
+
+      <form class="card stack" method="post" th:action="@{/console/billing/features}" id="features">
+        <div class="card-head"><div><h2>What the assistant listens to</h2></div></div>
+        <label class="tick"><input type="checkbox" name="voiceNotes" value="true" th:checked="${voiceNotes and !voiceLocked}" th:disabled="${voiceLocked}"> Listen to voice notes</label>
+        <span class="hint" th:if="${voiceLocked}">Voice notes are included on Business and Pro.</span>
+        <span class="hint" th:if="${!voiceLocked and !voiceAvailable}">Voice notes are switched off on this server.</span>
+        <label class="tick"><input type="checkbox" name="photos" value="true" th:checked="${photos}"> Match customers' photos to your products</label>
+        <div class="row"><button class="btn btn-secondary" type="submit">Save</button></div>
+      </form>
+    </div>
+
+    <div class="stack">
+      <div class="card stack" id="plans">
+        <div class="card-head"><div><h2>Plans</h2><p>Prices are per 30 days.</p></div></div>
+        <div class="plan-grid">
+          <div class="plan-card" th:each="c : ${planCards}" th:classappend="${c.current} ? 'current'">
+            <div class="row between"><strong th:text="${c.label}">Business</strong>
+              <span class="badge status-CONFIRMED" th:if="${c.current}">Your plan</span></div>
+            <div class="plan-card-price" th:text="${c.price}">GHS 249</div>
+            <div class="small" th:text="${c.replies}">2,000 AI replies</div>
+            <div class="small muted" th:text="${c.voice} ? 'Voice notes included' : 'No voice notes'">Voice notes included</div>
+            <a class="btn btn-sm" th:classappend="${c.current} ? 'btn-secondary' : 'btn-primary'"
+               th:href="@{/console/billing/checkout(kind='PLAN',plan=${c.code.name()})}" th:text="${c.action}">Choose</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="card stack" id="payments" th:if="${!paymentRows.isEmpty()}">
+        <div class="card-head"><div><h2>Payments</h2></div></div>
+        <table class="t">
+          <thead><tr><th>Date</th><th>For</th><th class="num">Amount</th><th>Status</th></tr></thead>
+          <tbody><tr th:each="r : ${paymentRows}">
+            <td th:text="${r.date}"></td><td><span th:text="${r.what}"></span><br><span class="small muted mono" th:text="${r.ref}"></span></td>
+            <td class="num" th:text="${r.amount}"></td><td th:text="${r.status}"></td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="card stack" id="history" th:if="${!eventRows.isEmpty()}">
+        <div class="card-head"><div><h2>History</h2></div></div>
+        <ul class="stack-sm small">
+          <li th:each="e : ${eventRows}"><span class="muted" th:text="${e.date}"></span> · <span th:text="${e.text}"></span></li>
+        </ul>
+      </div>
+
+      <div class="card stack" id="test-tools" th:if="${testTools}">
+        <div class="card-head"><div><h2>Test tools</h2><p>Local testing only (BILLING_TEST_TOOLS). Nothing here is shown on a real server.</p></div></div>
+        <div class="row">
+          <form method="post" th:action="@{/console/billing/test/end}"><button class="btn btn-ghost btn-sm" type="submit">End this period now</button></form>
+          <form method="post" th:action="@{/console/billing/test/use}"><input type="hidden" name="count" value="50"><button class="btn btn-ghost btn-sm" type="submit">Use 50 replies</button></form>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</body>
+</html>

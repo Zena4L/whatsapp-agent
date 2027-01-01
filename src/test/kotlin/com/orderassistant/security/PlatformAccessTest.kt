@@ -17,6 +17,7 @@ class PlatformAccessTest {
         "console/SellerAccounts.kt",             // login by email; sign-up creates a shop
         "privacy/DataRetention.kt",              // clears raw payloads older than 30 days in every shop
         "insights/DailySummaryJob.kt",           // finds shops whose daily summary is due (ids and settings only); each send runs as that shop
+        "billing/BillingJobs.kt",                // P9.5a: nightly end of lapsed periods; the operator's payment list, confirm and reject (OPERATOR only)
     )
 
     @Test

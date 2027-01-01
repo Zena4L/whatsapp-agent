@@ -86,6 +86,27 @@ app:
     seed-phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
     seed-catalog: ${DEV_SEED_CATALOG:}   # e.g. eval/catalog.json: fills the dev shop if it has no products
 
+  billing:                            # P9.5a: plans, AI-reply allowances and manual MoMo payments (billing/)
+    currency: GHS
+    plans:                            # an AI reply = one real customer message the assistant answered
+      # turns-per-hour: the whole shop's assistant turns an hour (P9.5f), so a runaway chat can't burn the month in minutes
+      TRIAL:    { label: Free trial, price-minor: 0,     replies: 100,  voice: true,  days: 14, turns-per-hour: 60 }
+      STARTER:  { label: Starter,    price-minor: 9900,  replies: 600,  voice: false, days: 30, turns-per-hour: 120 }
+      BUSINESS: { label: Business,   price-minor: 24900, replies: 2000, voice: true,  days: 30, turns-per-hour: 300 }
+      PRO:      { label: Pro,        price-minor: 79900, replies: 6000, voice: true,  days: 30, turns-per-hour: 900 }
+    top-up-price-minor: 5000          # GHS 50 for 300 more replies, kept while a plan is active
+    top-up-replies: 300
+    grace: 0.05                       # 5% over the allowance before customers get "the seller will reply"
+    warn-at: 0.8
+    renewal-notice-days: 3
+    momo-number: ${BILLING_MOMO_NUMBER:}          # the platform's MoMo number sellers pay to; blank closes the pay form
+    operator-emails: ${APP_OPERATOR_EMAILS:}      # comma-separated; these sellers get the OPERATOR authority at login
+    grace-days: 3                     # a payment still being checked when the period ends keeps the assistant on this long
+    claims-per-hour: 5                # "I've paid" and test checkouts per shop an hour
+    # Local testing only; the app refuses to start with any of these under the cloud profile:
+    fake-checkout: ${BILLING_FAKE_CHECKOUT:false}   # the checkout's "Pay" starts the plan at once; no money moves
+    test-tools: ${BILLING_TEST_TOOLS:false}         # Plan page buttons: end the period now, use replies
+    clock-offset: ${BILLING_CLOCK_OFFSET:PT0S}      # billing runs this far ahead (e.g. P15D) to try renewals and lapses
 embabel:
   agent:
     platform:

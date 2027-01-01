@@ -21,6 +21,7 @@
   <nav class="nav-links" aria-label="Main">
     <a href="#how">How it works</a>
     <a href="#features">What it does</a>
+    <a href="#pricing">Pricing</a>
     <a href="#faq">Questions</a>
   </nav>
   <div class="nav-actions">
@@ -166,6 +167,34 @@
     </div>
   </section>
 
+  <section id="pricing" class="wrap split">
+    <div class="split-head">
+      <h2>Pay for the replies you need.</h2>
+      <p th:text="${pricing.trial}">Start with a free 14-day trial: 100 AI replies, voice notes included. No payment needed to try it.</p>
+    </div>
+    <div class="split-body pricing">
+      <ul class="plans">
+        <li th:each="card : ${pricing.cards}" class="plan card" th:classappend="${card.highlight} ? 'plan-strong'">
+          <h3 th:text="${card.name}">Business</h3>
+          <span class="badge plan-tag" th:if="${card.tag}" th:text="${card.tag}">Voice notes included</span>
+          <span class="plan-tag plan-tag-none" th:unless="${card.tag}" aria-hidden="true"></span>
+          <p class="plan-price"><span class="plan-amount num" th:text="${card.price}">GHS 249</span> <span class="small" th:text="${card.per}">a month</span></p>
+          <p class="plan-replies strong" th:text="${card.replies}">2,000 AI replies a month</p>
+          <ul class="plan-features">
+            <li th:each="f : ${card.features}" th:text="${f}">Listens to voice notes</li>
+          </ul>
+          <a class="btn plan-cta" th:classappend="${card.highlight} ? 'btn-primary' : 'btn-outline'"
+             th:href="@{/console/signup(plan=${card.code})}" th:text="|Start with ${card.name}|">Start with Business</a>
+        </li>
+      </ul>
+      <p class="small" th:text="${pricing.topUp}">Top up GHS 50 for 300 more replies.</p>
+      <p class="small" th:text="${pricing.unit}">An AI reply is one customer message the assistant answers.</p>
+      <div class="actions">
+        <a class="btn btn-primary" th:href="@{/console/signup}">Start your free trial</a>
+      </div>
+    </div>
+  </section>
+
   <section id="faq" class="wrap split">
     <h2>Questions sellers ask.</h2>
     <div class="split-body faq">
@@ -173,6 +202,8 @@
       <details><summary>What if a customer wants to talk to me?<span class="plus" aria-hidden="true"></span></summary><p>They can ask for you at any time, and you choose the words that call you in. You get the chat, take over, and hand it back when you are done.</p></details>
       <details><summary>Which languages does it understand?<span class="plus" aria-hidden="true"></span></summary><p>English, Twi and Ghanaian Pidgin, in text and in voice notes. It answers in the language the customer uses.</p></details>
       <details><summary>Can it get a price wrong?<span class="plus" aria-hidden="true"></span></summary><p>Prices, stock, delivery fees and payment status all come from your shop and your payments. The assistant only reports what the customer asked for.</p></details>
+      <details><summary>What happens when my AI replies run out?<span class="plus" aria-hidden="true"></span></summary><p>A few more are allowed so a busy afternoon isn't cut off. After that, customers are told you'll reply yourself, and their chats wait for you in your shop. Add a top-up or change plan to switch the assistant back on.</p></details>
+      <details><summary>How do I pay?<span class="plus" aria-hidden="true"></span></summary><p>By mobile money. Your shop's Plan page shows the number and your reference; tell us the transaction ID and we confirm it.</p></details>
       <details><summary>Is my customers’ data safe?<span class="plus" aria-hidden="true"></span></summary><p>Each shop only ever sees its own customers. Raw messages are cleared after 30 days, and you can erase any customer who asks.</p></details>
     </div>
   </section>

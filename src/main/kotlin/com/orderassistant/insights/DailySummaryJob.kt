@@ -41,6 +41,7 @@ class DailySummaryService(
     @Value("\${app.summary.template-name:daily_summary}") private val templateName: String,
     @Value("\${app.summary.template-language:en}") private val templateLanguage: String,
     @Value("\${app.insights.stale-cart-after:PT2H}") private val staleAfter: java.time.Duration,
+    private val billing: com.orderassistant.billing.BillingService,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -60,6 +61,7 @@ class DailySummaryService(
                 unpaidMinor = unpaidMinor,
                 currency = business.currency,
                 productNames = insights.productPrices(businessId).mapValues { it.value.first },
+                planNotice = billing.notice(businessId, now)?.text,
             ),
         )
     }

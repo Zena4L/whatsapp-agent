@@ -97,8 +97,20 @@ class TenantIsolationIntegrationTest {
                 .param("id", order).param("b", shop).param("c", customer).update()
             owner.sql("INSERT INTO order_item (id, business_id, order_id, variant_id, qty, unit_price_minor) VALUES (:id, :b, :o, :v, 1, 1000)")
                 .param("id", UUID.randomUUID()).param("b", shop).param("o", order).param("v", variant).update()
+            val message = UUID.randomUUID()
             owner.sql("INSERT INTO message_log (id, business_id, customer_id, direction, wa_message_id, modality, text) VALUES (:id, :b, :c, 'IN', :w, 'TEXT', 'hi')")
-                .param("id", UUID.randomUUID()).param("b", shop).param("c", customer).param("w", "wamid.$n").update()
+                .param("id", message).param("b", shop).param("c", customer).param("w", "wamid.$n").update()
+            // P9.5a: usage and payment claims are shop rows too.
+            owner.sql("INSERT INTO usage_event (id, business_id, message_log_id, kind) VALUES (:id, :b, :m, 'REPLY')")
+                .param("id", UUID.randomUUID()).param("b", shop).param("m", message).update()
+            owner.sql("INSERT INTO billing_payment (id, business_id, kind, plan, amount_minor, momo_ref) VALUES (:id, :b, 'PLAN', 'STARTER', 9900, :r)")
+                .param("id", UUID.randomUUID()).param("b", shop).param("r", "REF$n").update()
+            // P9.5f: periods, billing history and the one-trial-per-number hash.
+            owner.sql("INSERT INTO subscription_period (id, business_id, plan, starts_at, ends_at, replies) VALUES (:id, :b, 'TRIAL', now(), now() + INTERVAL '14 days', 100)")
+                .param("id", UUID.randomUUID()).param("b", shop).update()
+            owner.sql("INSERT INTO billing_event (id, business_id, kind, actor) VALUES (:id, :b, 'TRIAL_STARTED', 'signup')")
+                .param("id", UUID.randomUUID()).param("b", shop).update()
+            owner.sql("INSERT INTO trial_number (number_hash, business_id) VALUES (:h, :b)").param("h", "hash$n").param("b", shop).update()
             owner.sql("INSERT INTO seller_user (id, business_id, email, display_name, password_hash) VALUES (:id, :b, :e, 'Owner', 'x')")
                 .param("id", UUID.randomUUID()).param("b", shop).param("e", "owner$n@shop.test").update()
             owner.sql("INSERT INTO whatsapp_account (business_id, phone_number_id, access_token_enc, connected_via) VALUES (:b, :p, 'secret', 'MANUAL')")
@@ -175,6 +187,25 @@ class TenantIsolationIntegrationTest {
                     .param("id", UUID.randomUUID()).param("a", A).param("c", customerOf.getValue(B)).update()
             }
         }
+    }
+
+    @Test
+    fun `shop work can add a payment claim but never confirm one (P9_5a)`() {
+        assertThrows<DataAccessException> { asShop(A) { app.sql("UPDATE billing_payment SET status = 'CONFIRMED'").update() } }
+        assertThrows<DataAccessException> { asShop(A) { app.sql("DELETE FROM billing_payment").update() } }
+        assertEquals(0, owner.sql("SELECT count(*) FROM billing_payment WHERE status <> 'PENDING'").query(Long::class.java).single())
+    }
+
+    @Test
+    fun `shop work can't write its own periods or trial record, or rewrite its billing history (P9_5f)`() {
+        assertEquals(1, asShop(A) { count("SELECT count(*) FROM subscription_period") }, "it can read its own period")
+        assertThrows<DataAccessException> {
+            asShop(A) { app.sql("INSERT INTO subscription_period (id, business_id, plan, starts_at, ends_at, replies) VALUES (:id, :a, 'PRO', now(), now() + INTERVAL '30 days', 6000)").param("id", UUID.randomUUID()).param("a", A).update() }
+        }
+        assertThrows<DataAccessException> { asShop(A) { app.sql("UPDATE subscription_period SET ends_at = now() + INTERVAL '10 years'").update() } }
+        assertThrows<DataAccessException> { asShop(A) { app.sql("DELETE FROM trial_number").update() } }
+        assertThrows<DataAccessException> { asShop(A) { app.sql("UPDATE billing_event SET kind = 'X'").update() } }
+        assertEquals(1, asShop(A) { count("SELECT count(*) FROM billing_event") })
     }
 
     @Test

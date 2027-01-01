@@ -72,6 +72,8 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
             registry.add("app.agent.think-on-retry") { "false" }   // the fake prompt layer has no thinking support
             registry.add("app.dev.seed-phone-number-id") { "PHONE_NUMBER_ID" }
             registry.add("app.webhooks.poll-interval") { "1h" }
+            // P9.5f: each plan has a shop-wide turns-an-hour limit, and the limiter outlives each test; keep it out of the way.
+            listOf("TRIAL", "STARTER", "BUSINESS", "PRO").forEach { registry.add("app.billing.plans.$it.turns-per-hour") { "100000" } }
         }
 
         @AfterAll @JvmStatic fun stopGraph() = graph.close()
@@ -94,13 +96,14 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         spotter.calls.clear()
         jdbc.sql(
             "UPDATE business SET agent_enabled = TRUE, test_order_confirmed_at = NULL, delivery_coverage = 'NATIONWIDE', station_fee_minor = 0, " +
-                "rules = '{}', opening_hours = '[]', service_capacity = 1, voice = '{}', messages = '{}'",
+                "rules = '{}', opening_hours = '[]', service_capacity = 1, voice = '{}', messages = '{}', next_plan = NULL",
         ).update()
         jdbc.sql(
             "TRUNCATE conversation_turn, order_event, customer_note, handoff, conversation_state, audio_asset, message_log, webhook_event, order_item, payment, customer_order, variant, product, delivery_zone, customer CASCADE",
         ).update()
         val business = businesses.ensure("Ama's Closet", "PHONE_NUMBER_ID")
         jdbc.sql("UPDATE business SET name = 'Ama''s Closet' WHERE id = :b").param("b", business.id).update()
+        setPlan("TRIAL")
         com.orderassistant.security.TenantContext.asSystem(business.id) {
             shops.seedIfEmpty(business.id, Catalog.load(Path.of("eval/catalog.json")), 5, 2500, "Sample shop", "Pay by mobile money")
         }
@@ -496,6 +499,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         assertEquals(1, count("SELECT count(*) FROM customer WHERE is_test"))
         assertEquals(1, count("SELECT count(*) FROM business WHERE test_order_confirmed_at IS NOT NULL"))
         assertEquals(4, testChat.history(business.id, seller).size, "both messages and both replies are in the chat history")
+        assertEquals(0, count("SELECT count(*) FROM usage_event"), "test chat never counts as AI replies (P9.5a)")
 
         // Start over: a fresh conversation, the old one set aside.
         testChat.reset(business.id, seller)
@@ -556,6 +560,126 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         assertTrue(lastReply().contains("Total: GHS 725"), lastReply())
         assertEquals(1, count("SELECT count(*) FROM audio_asset WHERE transcript LIKE 'two black%'"))
         assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE status = 'DONE' AND attempts = 2"))
+        // P9.5a: the failed try recorded nothing; the retry that answered recorded one reply and one listen.
+        assertEquals(1, count("SELECT count(*) FROM usage_event WHERE kind = 'REPLY'"))
+        assertEquals(1, count("SELECT count(*) FROM usage_event WHERE kind = 'VOICE'"))
+    }
+
+    // --- P9.5a: plans and metering ---------------------------------------------------------------------------
+
+    @Autowired lateinit var billingRepo: com.orderassistant.billing.BillingRepository
+
+    @Autowired lateinit var billingService: com.orderassistant.billing.BillingService
+
+    /** P9.5f: the shop's only period is [plan], started a minute ago (or ended an hour ago when [ended]). */
+    private fun setPlan(plan: String, ended: Boolean = false) {
+        jdbc.sql("DELETE FROM subscription_period").update()
+        val (start, end) = if (ended) "now() - INTERVAL '15 days'" to "now() - INTERVAL '1 hour'" else "now() - INTERVAL '1 minute'" to "now() + INTERVAL '14 days'"
+        val replies = mapOf("TRIAL" to 100, "STARTER" to 600, "BUSINESS" to 2000, "PRO" to 6000).getValue(plan)
+        jdbc.sql("INSERT INTO subscription_period (id, business_id, plan, starts_at, ends_at, replies) SELECT gen_random_uuid(), id, :p, $start, $end, :r FROM business")
+            .param("p", plan).param("r", replies).update()
+    }
+
+    /** [n] REPLY usage events from earlier this period (no message needed). */
+    private fun usedReplies(n: Int) =
+        jdbc.sql("INSERT INTO usage_event (id, business_id, kind, created_at) SELECT gen_random_uuid(), :b, 'REPLY', now() FROM generate_series(1, :n)")
+            .param("b", businessId()).param("n", n).update()
+
+    @Test
+    fun `a real customer's answered message writes one REPLY usage event, and a retry adds none (P9_5a)`() {
+        extractorReturns(
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", listOf("black"), "42", 2)), "madina", null, emptyList(), 0.9),
+        )
+        text("pls 2 black sneakers size 42 to madina")
+        assertTrue(lastReply().contains("Total: GHS 725"), lastReply())
+        assertEquals(1, count("SELECT count(*) FROM usage_event WHERE kind = 'REPLY' AND message_log_id IS NOT NULL"))
+        assertEquals(1, count("SELECT count(*) FROM usage_event"))
+
+        // The same turn recorded again (a retried delivery after the replies went out) is not billed twice.
+        val b = businessId()
+        val messageId = jdbc.sql("SELECT message_log_id FROM usage_event").query(UUID::class.java).single()
+        val added = com.orderassistant.security.TenantContext.asAgent(b) {
+            billingRepo.record(b, messageId, listOf(com.orderassistant.billing.UsageKind.REPLY), java.time.Instant.now())
+        }
+        assertEquals(0, added)
+        assertEquals(1, count("SELECT count(*) FROM usage_event"))
+        assertEquals(1L, com.orderassistant.security.TenantContext.asAgent(b) { billingService.state(b).usedReplies })
+    }
+
+    @Test
+    fun `over the allowance the customer hears the seller will reply, a handoff opens, and no LLM is called (P9_5a)`() {
+        usedReplies(105)   // trial: 100 replies plus the 5% grace
+        text("hello, what is the price of the maxi dress?")
+        verifyNoInteractions(llmOperations)
+        assertEquals(1, replies().size)
+        assertTrue(lastReply().contains("Ama's Closet will reply to you shortly"), lastReply())
+        assertEquals(1, count("SELECT count(*) FROM handoff WHERE resolved_at IS NULL AND reason = 'AI reply limit reached'"))
+        assertEquals(105, count("SELECT count(*) FROM usage_event"), "the stopped reply is not an AI reply")
+
+        // While the handoff is open, later messages wait quietly for the seller.
+        text("hello??")
+        verifyNoInteractions(llmOperations)
+        assertEquals(1, replies().size)
+        assertEquals(1, count("SELECT count(*) FROM handoff"))
+        assertEquals(2, count("SELECT count(*) FROM message_log WHERE direction = 'IN'"), "every message is still logged for the seller")
+    }
+
+    @Test
+    fun `within the grace margin the assistant still answers (P9_5a)`() {
+        usedReplies(104)
+        extractorReturns(
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", listOf("black"), "42", 2)), "madina", null, emptyList(), 0.9),
+        )
+        text("pls 2 black sneakers size 42 to madina")
+        assertTrue(lastReply().contains("Total: GHS 725"), lastReply())
+        assertEquals(0, count("SELECT count(*) FROM handoff"))
+    }
+
+    @Test
+    fun `after the trial ends the customer hears the seller will reply, with no LLM call (P9_5a)`() {
+        setPlan("TRIAL", ended = true)
+        text("hello")
+        verifyNoInteractions(llmOperations)
+        assertTrue(lastReply().contains("will reply to you shortly"), lastReply())
+        assertEquals(1, count("SELECT count(*) FROM handoff WHERE reason = 'Free trial ended'"))
+    }
+
+    @Test
+    fun `on Starter a voice note gets the voice-off reply and is never downloaded or listened to (P9_5a)`() {
+        setPlan("STARTER")
+        voiceNote("MEDIA55")
+        assertTrue(lastReply().contains("can't listen to voice notes"), lastReply())
+        assertTrue(listener.calls.isEmpty())
+        assertFalse(graph.requests.any { it.path.endsWith("/MEDIA55") }, "the note isn't even downloaded")
+        verifyNoInteractions(llmOperations)
+        assertEquals(0, count("SELECT count(*) FROM usage_event"))
+    }
+
+    @Test
+    fun `on Business with the seller's voice switch off a voice note is not listened to (P9_5a)`() {
+        setPlan("BUSINESS")
+        jdbc.sql("UPDATE business SET rules = '{\"voiceNotes\": false}'").update()
+        voiceNote()
+        assertTrue(lastReply().contains("can't listen to voice notes"), lastReply())
+        assertTrue(listener.calls.isEmpty())
+
+        // Switched back on: listened to as usual.
+        jdbc.sql("UPDATE business SET rules = '{}'").update()
+        listener.answer = "2 black sneakers size 42 to madina"
+        extractorReturns(
+            CustomerIntent(IntentType.PLACE_ORDER, listOf(RequestedItem("SNK-AIR", "sneakers", listOf("black"), "42", 2)), "madina", null, emptyList(), 0.9),
+        )
+        voiceNote()
+        assertEquals(1, listener.calls.size)
+        assertTrue(lastReply().contains("Total: GHS 725"), lastReply())
+    }
+
+    @Test
+    fun `a reworded voice-off message is used (P9_5a)`() {
+        setPlan("STARTER")
+        jdbc.sql("UPDATE business SET messages = '{\"VOICE_OFF\": \"Please type, we can''t play voice notes.\"}'").update()
+        voiceNote()
+        assertTrue(lastReply().contains("Please type, we can't play voice notes."), lastReply())
     }
 
     @Test
