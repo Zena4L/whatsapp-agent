@@ -12,6 +12,13 @@ data class ConsoleProperties(
      * through Embedded Signup or with our help.
      */
     val manualConnectEnabled: Boolean = false,
+    /**
+     * Check a pasted token with Meta before connecting (SEC.8). Unset means: check, unless the Graph API is a local
+     * fake (dev-chat, IntelliJ with graph-base-url=http://localhost:8099), where connect works as before: token optional.
+     */
+    val verifyManualConnect: Boolean? = null,
     /** Meta app id for Embedded Signup. Blank until we are a Tech Provider: the button is shown but disabled. */
     val metaAppId: String = "",
+    /** SEC.8: new shops per hour from one address. */
+    val signupsPerHour: Int = 5,
 )

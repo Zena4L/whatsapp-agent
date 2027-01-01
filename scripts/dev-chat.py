@@ -48,6 +48,15 @@ class FakeGraph(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out)
 
+    def do_GET(self):
+        # The console's "connect by hand" asks Meta whether a token controls a number (SEC.8); here, any number does.
+        number_id = self.path.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+        out = json.dumps({"id": number_id, "display_phone_number": "+233 00 000 0000", "verified_name": "Dev shop"}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(out)
+
     def log_message(self, *args):
         pass
 

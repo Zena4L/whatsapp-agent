@@ -77,9 +77,57 @@ class TenantDatabaseConfig {
     @Bean
     fun transactionManager(dataSource: DataSource) = TenantTransactionManager(dataSource)
 
-    /** Flyway runs as the database owner on its own connection, not as `oa_app` from the pool. */
+    /**
+     * Flyway runs as the database owner on its own connection, not as `oa_app` from the pool. The owner login is
+     * `spring.flyway.user` (POSTGRES_USER) when set, else the datasource login (tests, where the container's user owns all).
+     */
     @Bean
-    fun flywayAsOwner(details: JdbcConnectionDetails) = FlywayConfigurationCustomizer {
-        it.dataSource(details.jdbcUrl, details.username, details.password)
+    fun flywayAsOwner(
+        details: JdbcConnectionDetails,
+        @org.springframework.beans.factory.annotation.Value("\${spring.flyway.user:}") ownerUser: String,
+        @org.springframework.beans.factory.annotation.Value("\${spring.flyway.password:}") ownerPassword: String,
+    ) = FlywayConfigurationCustomizer {
+        if (ownerUser.isNotBlank()) it.dataSource(details.jdbcUrl, ownerUser, ownerPassword)
+        else it.dataSource(details.jdbcUrl, details.username, details.password)
+    }
+
+    /**
+     * SEC.8: the app's own login must not be a superuser or own the tables, or `RESET ROLE` would undo Row-Level Security.
+     * With app.db.require-least-privilege (production) such a login stops startup; otherwise it is a warning.
+     */
+    @Bean
+    fun leastPrivilegeCheck(
+        dataSource: DataSource,
+        @org.springframework.beans.factory.annotation.Value("\${app.db.require-least-privilege:false}") required: Boolean,
+    ) = org.springframework.boot.ApplicationRunner {
+        val problem = DbLogin.problem(dataSource)
+        if (problem != null) {
+            if (required) throw IllegalStateException("Unsafe database login: $problem. Run scripts/db-app-role.sh and set APP_DB_USER / APP_DB_PASSWORD.")
+            org.slf4j.LoggerFactory.getLogger(DbLogin::class.java)
+                .warn("Database login: {}. Fine for local dev; production sets APP_DB_REQUIRE_LEAST_PRIVILEGE=true (scripts/db-app-role.sh).", problem)
+        }
+    }
+}
+
+/** SEC.8: what is wrong with the app's database login, if anything. */
+object DbLogin {
+    fun problem(dataSource: DataSource): String? = dataSource.connection.use { con ->
+        con.createStatement().use { st ->
+            st.executeQuery(
+                """
+                SELECT session_user AS login,
+                       (SELECT rolsuper FROM pg_roles WHERE rolname = session_user) AS superuser,
+                       EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tableowner = session_user) AS owner
+                """.trimIndent(),
+            ).use { rs ->
+                rs.next()
+                val login = rs.getString("login")
+                when {
+                    rs.getBoolean("superuser") -> "the app logs in as '$login', a superuser"
+                    rs.getBoolean("owner") -> "the app logs in as '$login', which owns the tables"
+                    else -> null
+                }
+            }
+        }
     }
 }

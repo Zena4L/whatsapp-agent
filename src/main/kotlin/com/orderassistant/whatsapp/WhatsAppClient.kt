@@ -136,7 +136,21 @@ class WhatsAppClient(
         return mapper.readValue<IdResponse>(response.body()).id
     }
 
-    /** Downloads media by id: first resolves the short-lived URL, then fetches it with the token. */
+    /**
+     * Checks that [token] controls [phoneNumberId] (SEC.8): Meta answers `GET /{id}` only for a token with access to
+     * that number. Returns the number as Meta shows it, or throws [WhatsAppApiException] (not retried: 4xx).
+     */
+    fun verifyNumber(phoneNumberId: String, token: String): VerifiedNumber {
+        require(token.isNotBlank()) { "A token is needed to check the number" }
+        val response = execute {
+            HttpRequest.newBuilder(url("$phoneNumberId?fields=id,display_phone_number,verified_name"))
+                .timeout(props.requestTimeout).header("Authorization", "Bearer $token").GET().build()
+        }
+        val number = mapper.readValue<VerifiedNumber>(response.body())
+        if (number.id != phoneNumberId) throw WhatsAppApiException("Meta answered for a different number", 200, null, false)
+        return number
+    }
+
     /**
      * Downloads media, reading at most [maxBytes] (WhatsApp's own limit for audio is 16 MB). Throws
      * [MediaTooLargeException] past the limit, and logs a file whose SHA-256 differs from the one Meta reported.
@@ -146,7 +160,10 @@ class WhatsAppClient(
             execute { authorized(HttpRequest.newBuilder(url(mediaId)), phoneNumberId).GET().build() }.body(),
         )
         if (meta.fileSize != null && meta.fileSize > maxBytes) throw MediaTooLargeException(maxBytes)
-        val bytes = executeBytes(maxBytes) { authorized(HttpRequest.newBuilder(URI.create(meta.url)), phoneNumberId).GET().build() }
+        val mediaUri = URI.create(meta.url)
+        // SEC.8: the token goes only to Meta's own media hosts (a dev setup with a fake Graph API lists its own).
+        if (!mediaHostAllowed(mediaUri)) throw WhatsAppApiException("Media URL is not on a Meta host: ${mediaUri.host}", 200, null, false)
+        val bytes = executeBytes(maxBytes) { authorized(HttpRequest.newBuilder(mediaUri), phoneNumberId).GET().build() }
         if (!meta.sha256.isNullOrBlank() && !sha256Matches(bytes, meta.sha256)) {
             // Logged, not refused: Meta documents the field only loosely (hex or base64), and refusing would retry for nothing.
             log.warn("Media {} does not match the SHA-256 Meta reported", mediaId)
@@ -173,12 +190,21 @@ class WhatsAppClient(
             .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build()
     }
 
+    private fun mediaHostAllowed(uri: URI): Boolean {
+        val host = uri.host?.lowercase() ?: return false
+        if (uri.scheme == "http" && props.extraMediaHosts.contains(host)) return true
+        return uri.scheme == "https" && (MEDIA_HOSTS.any { host == it || host.endsWith(".$it") } || props.extraMediaHosts.contains(host))
+    }
+
     private fun url(path: String): URI {
         check(props.graphApiVersion.isNotBlank()) { "app.whatsapp.graph-api-version is not set (WHATSAPP_GRAPH_API_VERSION)" }
         return URI.create("${props.graphBaseUrl.trimEnd('/')}/${props.graphApiVersion}/$path")
     }
 
-    /** Uses the business's own token for [phoneNumberId] when it has one, else the global token. */
+    /**
+     * Uses the business's own token for [phoneNumberId] when it has one, else the global token. [tokenFor] throws for a
+     * seller-connected number without its own token (SEC.8), so such a number never sends with the platform's token.
+     */
     private fun authorized(builder: HttpRequest.Builder, phoneNumberId: String? = null): HttpRequest.Builder {
         val token = phoneNumberId?.let(tokenFor)?.takeIf { it.isNotBlank() } ?: props.accessToken
         check(token.isNotBlank()) { "No access token for $phoneNumberId and app.whatsapp.access-token is not set (WHATSAPP_ACCESS_TOKEN)" }
@@ -198,12 +224,26 @@ class WhatsAppClient(
         withRetry {
             val r = http.send(request(), HttpResponse.BodyHandlers.ofInputStream())
             r.body().use { input ->
-                val bytes = input.readNBytes((maxBytes + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                val bytes = readWithDeadline(input, (maxBytes + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
                 check(r.statusCode(), String(bytes.take(500).toByteArray()))
                 if (bytes.size > maxBytes) throw MediaTooLargeException(maxBytes)
                 bytes
             }
         }
+
+    /** Reads at most [limit] bytes, giving up after [WhatsAppProperties.downloadDeadline] in all (a slow sender can't hold a worker). */
+    private fun readWithDeadline(input: java.io.InputStream, limit: Int): ByteArray {
+        val deadline = System.nanoTime() + props.downloadDeadline.toNanos()
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        while (out.size() < limit) {
+            if (System.nanoTime() > deadline) throw java.net.http.HttpTimeoutException("Media download took longer than ${props.downloadDeadline.toSeconds()} s")
+            val n = input.read(buffer, 0, minOf(buffer.size, limit - out.size()))
+            if (n < 0) break
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
+    }
 
     private fun <T> withRetry(idempotent: Boolean = true, call: () -> T): T {
         var attempt = 1
@@ -241,6 +281,16 @@ class WhatsAppClient(
     private fun part(boundary: String, name: String, value: String) =
         "--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n".toByteArray()
 }
+
+/** Meta's answer for a phone number id, from [WhatsAppClient.verifyNumber]. */
+data class VerifiedNumber(
+    val id: String = "",
+    @param:com.fasterxml.jackson.annotation.JsonProperty("display_phone_number") val displayPhoneNumber: String? = null,
+    @param:com.fasterxml.jackson.annotation.JsonProperty("verified_name") val verifiedName: String? = null,
+)
+
+/** Hosts Meta serves WhatsApp media from; the access token is sent only to these. */
+private val MEDIA_HOSTS = listOf("fbsbx.com", "facebook.com", "fbcdn.net", "whatsapp.net")
 
 data class DownloadedMedia(val bytes: ByteArray, val mimeType: String?, val sha256: String?)
 

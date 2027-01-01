@@ -58,6 +58,19 @@ Direct Ollama calls should still send `"options": {"num_ctx": 8192}`. Without it
 
 If something loads gemma4 without `num_ctx` first, unload it: `curl localhost:11434/api/generate -d '{"model":"gemma4:e4b","keep_alive":0}'`.
 
+## Database login (SEC.8)
+
+The app should not log in as the table owner (`POSTGRES_USER`): as the owner, `RESET ROLE` would undo row-level
+security. Create its own login once per database:
+
+1. In `.env`, set `APP_DB_USER=oa_runtime` and a password in `APP_DB_PASSWORD` (`openssl rand -base64 24`).
+2. Run `./scripts/db-app-role.sh`. It creates the role (or sets its password) with no rights of its own, only
+   membership of `oa_app` and `oa_platform`.
+3. Restart the app. Flyway still migrates as the owner. In production also set `APP_DB_REQUIRE_LEAST_PRIVILEGE=true`,
+   so the app refuses to start as the owner or a superuser.
+
+Without it, the app logs in as the owner and logs a warning at startup (fine for local dev).
+
 ## Local ports
 
 | Service | Port |

@@ -11,11 +11,13 @@ export WHATSAPP_VERIFY_TOKEN=local-dev-chat-verify
 export WHATSAPP_ACCESS_TOKEN=local-dev-chat-token
 export WHATSAPP_PHONE_NUMBER_ID=DEV_PNID
 export WHATSAPP_GRAPH_API_VERSION=v0.0
+export DEV_ENABLED=true                                             # the dev seed below runs only with this (SEC.8)
 export AGENT_ENABLED="${AGENT_ENABLED:-true}"
 export DEV_SEED_CATALOG="${DEV_SEED_CATALOG:-eval/catalog.json}"
-export CONSOLE_MANUAL_CONNECT="${CONSOLE_MANUAL_CONNECT:-true}"   # seller console: connect a number by hand
+export CONSOLE_MANUAL_CONNECT="${CONSOLE_MANUAL_CONNECT:-true}"   # seller console: connect a number by hand (dev-chat.py answers Meta's check)
+export WHATSAPP_EXTRA_MEDIA_HOSTS=localhost                        # media comes from dev-chat's fake Graph API
 export LLM_CHEAPEST_MODEL="${LLM_CHEAPEST_MODEL:-gemma4-e4b-8k:latest}"
 export LLM_BEST_MODEL="${LLM_BEST_MODEL:-qwen3-8b-8k:latest}"
 export LISTENER_MODEL="${LISTENER_MODEL:-gemma4-e4b-8k:latest}"
 
-exec ./scripts/run-app.sh --app.whatsapp.graph-base-url="http://localhost:${DEV_CHAT_GRAPH_PORT:-8099}" "$@"
+exec ./scripts/run-app.sh --server.address=127.0.0.1 --app.whatsapp.graph-base-url="http://localhost:${DEV_CHAT_GRAPH_PORT:-8099}" "$@"

@@ -60,6 +60,8 @@ enum class MessageKey(
         mapOf("product" to "Maxi dress", "facts" to "GHS 270. Colour: red, blue; size: S, M, L. In stock."), setOf("facts")),
     PHOTO_UNSURE(MessageGroup.CHAT, "A photo the assistant can't place",
         "Thanks for the photo! Which of our items is it?", emptyMap()),
+    BUSY(MessageGroup.CHAT, "Too many messages at once",
+        "Give me a moment, I'm catching up on your messages. Send your next one in a minute and I'll answer it.", emptyMap()),
     HAGGLE_FIXED(MessageGroup.CHAT, "Asked for a lower price",
         "Sorry, our prices are fixed, so that's already our best price.{deals} Would you like to go ahead?",
         mapOf("deals" to " For Kente tote bag: Buy 6 or more and pay GHS 100 each.")),
@@ -139,8 +141,24 @@ object Messages {
         val missing = key.required - used
         if (missing.isNotEmpty()) return "Keep {${missing.first()}}: it's filled in from your shop's records, so the customer sees the right ${missing.first()}."
         if (t.count { it == '{' } != t.count { it == '}' }) return "A { or } is unmatched. Placeholders look like {shop}."
+        // SEC.8: amounts, payment numbers and "paid" come from the shop's records, never from a template's own words,
+        // so a reworded message can't show a wrong price, a different MoMo number or a payment that didn't happen.
+        val own = placeholder.replace(t, " ")
+        if (com.orderassistant.agent.PriceClaimGuardRail.amountsMinor(own).isNotEmpty())
+            return "Don't write amounts here: prices and totals are filled in from your records."
+        if (longNumber.containsMatchIn(own))
+            return "Don't write phone or MoMo numbers here: set them in Settings, so they're right everywhere."
+        if (key != MessageKey.PAYMENT_RECEIVED && paidClaim.containsMatchIn(own))
+            return "This message can't say a payment was received: only a recorded payment can."
         return null
     }
+
+    /** Nine or more digits, allowing spaces and dashes: a phone or mobile-money number. */
+    private val longNumber = Regex("(?:[0-9][\\s-]?){9,}")
+    private val paidClaim = Regex(
+        "\\b((you have|you've|has been|is|are) (fully |already )?paid|paid in full|payment (has been |was |is )?(received|confirmed)|received (your |the )?(payment|money))\\b",
+        RegexOption.IGNORE_CASE,
+    )
 
     /**
      * The text a customer would get for [key], for the Messages page preview: the seller's [text] (or the default, without

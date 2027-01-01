@@ -65,6 +65,7 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
             registry.add("app.whatsapp.verify-token") { "verify" }
             registry.add("app.whatsapp.access-token") { "TEST_TOKEN" }
             registry.add("app.whatsapp.graph-base-url") { graph.baseUrl }
+            registry.add("app.whatsapp.extra-media-hosts") { "127.0.0.1" }
             registry.add("app.whatsapp.graph-api-version") { "vTEST" }
             registry.add("app.whatsapp.initial-backoff") { "1ms" }
             registry.add("app.agent.enabled") { "true" }
@@ -164,6 +165,24 @@ class AgentFlowIntegrationTest : EmbabelMockitoIntegrationTest() {
         Regex("\"id\":\"($kind:[0-9a-f-]{36})\"").find(lastReply())!!.groupValues[1]
 
     // --- tests ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `a customer sending too fast gets one busy reply and no LLM call (SEC_8)`() {
+        // Six taps on a button for an order that doesn't exist: answered in code, each one a turn.
+        repeat(6) { tapButton("confirm:${java.util.UUID.randomUUID()}") }
+        val before = replies().size
+        clearInvocations(llmOperations)
+
+        text("hello? are you there? what is the price of the maxi dress")
+        verifyNoInteractions(llmOperations)
+        assertEquals(before + 1, replies().size)
+        assertTrue(lastReply().contains("Give me a moment"), lastReply())
+
+        text("hello??")
+        verifyNoInteractions(llmOperations)
+        assertEquals(before + 1, replies().size, "the busy reply goes out at most once a minute")
+        assertEquals(8, count("SELECT count(*) FROM message_log WHERE direction = 'IN'"), "every message is still logged for the seller")
+    }
 
     @Test
     fun `typed order goes request - confirmation buttons - confirmed order in the DB (Gate 3 flow)`() {

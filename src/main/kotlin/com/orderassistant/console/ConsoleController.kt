@@ -72,6 +72,8 @@ class ConsoleController(
     private val voice: VoiceNotes,
     private val photos: com.orderassistant.photos.PhotoRepository,
     private val customerPhotos: com.orderassistant.photos.CustomerPhotos,
+    private val whatsApp: com.orderassistant.whatsapp.WhatsAppClient,
+    private val whatsAppProps: com.orderassistant.whatsapp.WhatsAppProperties,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -96,6 +98,7 @@ class ConsoleController(
         model.addAttribute("profile", admin.profile(seller.businessId))
         model.addAttribute("embeddedSignupReady", props.metaAppId.isNotBlank())
         model.addAttribute("manualConnect", props.manualConnectEnabled)
+        model.addAttribute("connectChecksToken", checksToken())
         return "console/connect"
     }
 
@@ -119,18 +122,46 @@ class ConsoleController(
             return "redirect:/console/connect"
         }
         val token = accessToken.trim()
-        if (token.isNotEmpty() && !cipher.configured) {
-            flash.addFlashAttribute("error", "This server has no APP_ENCRYPTION_KEY, so it can't store a token. Leave the token empty to use the server's own.")
+        val check = checksToken()
+        if (check && token.isEmpty()) {
+            flash.addFlashAttribute("error", "Paste the access token for this number. We check it with Meta before connecting.")
             return "redirect:/console/connect"
         }
+        if (token.isNotEmpty() && !cipher.configured) {
+            flash.addFlashAttribute("error", "This server has no APP_ENCRYPTION_KEY, so it can't store a token.")
+            return "redirect:/console/connect"
+        }
+        // SEC.8: the token must really control this number, or a shop could take over a number by typing its id.
+        // Skipped against a local fake Graph API (dev testing), where nothing reaches Meta.
+        var shownPhone = displayPhone.trim().ifEmpty { null }
+        if (check) {
+            val verified = try {
+                whatsApp.verifyNumber(id, token)
+            } catch (e: Exception) {
+                log.info("Manual connect for business {} refused: number {} not confirmed ({}: {})", seller.businessId, id, e.javaClass.simpleName, e.message?.take(200))
+                flash.addFlashAttribute("error", connectError(e))
+                return "redirect:/console/connect"
+            }
+            shownPhone = verified.displayPhoneNumber?.takeIf { it.isNotBlank() } ?: shownPhone
+        }
         try {
-            accounts.connect(seller.businessId, id, displayPhone.trim().ifEmpty { null }, token.ifEmpty { null }?.let(cipher::encrypt), "MANUAL")
+            accounts.connect(seller.businessId, id, shownPhone, token.ifEmpty { null }?.let(cipher::encrypt), "MANUAL")
         } catch (e: PhoneNumberTakenException) {
             flash.addFlashAttribute("error", "That number is already connected to another shop.")
             return "redirect:/console/connect"
         }
         flash.addFlashAttribute("notice", "WhatsApp number connected.")
         return "redirect:/console/connect"
+    }
+
+    private fun checksToken() = props.verifyManualConnect ?: !whatsAppProps.localGraph
+
+    /** Says which part failed, so a setup problem isn't reported as a bad token. */
+    private fun connectError(e: Exception): String = when (e) {
+        is IllegalStateException -> "This server isn't set up to reach Meta yet: WHATSAPP_GRAPH_API_VERSION is missing."
+        is com.orderassistant.whatsapp.WhatsAppApiException ->
+            "Meta didn't accept that token for that phone number id. Check both on your Meta app's API Setup page."
+        else -> "We couldn't reach Meta to check the token. Try again in a minute."
     }
 
     // ---- Shop profile ----

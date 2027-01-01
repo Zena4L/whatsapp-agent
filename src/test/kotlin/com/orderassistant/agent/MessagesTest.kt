@@ -31,6 +31,16 @@ class MessagesTest {
     private fun confirmed(s: ShopContext) = ReplyComposer(s).confirmResult(ConfirmResult.Confirmed(order)).content
 
     @Test
+    fun `templates can't carry their own amounts, payment numbers or paid claims (SEC_8)`() {
+        MessageKey.entries.forEach { assertNull(Messages.problem(it, it.default), "default of $it") }
+        assertTrue(Messages.problem(MessageKey.CONFIRMED, "Thanks! Total: GHS 50 {total}{payment}")!!.contains("amounts"))
+        assertTrue(Messages.problem(MessageKey.CONFIRMED, "Pay {total} to 024 123 4567 please{payment}")!!.contains("MoMo"))
+        assertTrue(Messages.problem(MessageKey.CONFIRMED, "Payment received for {total}, thanks!{payment}")!!.contains("payment was received"))
+        assertNull(Messages.problem(MessageKey.PAYMENT_RECEIVED, "{shop} has received {amount}. {left} Payment received, thanks!"))
+        assertNull(Messages.problem(MessageKey.CONFIRMED, "Thanks! Your total is {total}.{payment} We deliver in 2 days."), "small numbers are fine")
+    }
+
+    @Test
     fun `defaults are unchanged when the seller has set nothing`() {
         assertEquals("Hi! I'm the order assistant for Ama's Closet. I can help you order, check prices and stock, or check on an order. What would you like?",
             ReplyComposer(shop).greet().content)

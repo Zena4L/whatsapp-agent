@@ -64,10 +64,13 @@ class ConsoleIntegrationTest {
             registry.add("app.whatsapp.verify-token") { "verify" }
             registry.add("app.whatsapp.access-token") { "GLOBAL_TOKEN" }
             registry.add("app.whatsapp.graph-base-url") { graph.baseUrl }
+            registry.add("app.whatsapp.extra-media-hosts") { "127.0.0.1" }
             registry.add("app.whatsapp.graph-api-version") { "vTEST" }
             registry.add("app.whatsapp.echo-enabled") { "true" }
             registry.add("app.whatsapp.initial-backoff") { "1ms" }
             registry.add("app.console.manual-connect-enabled") { "true" }
+            registry.add("app.console.signups-per-hour") { "1000" }
+            registry.add("app.console.verify-manual-connect") { "true" } // the fake Graph is local; test the Meta check
             registry.add("app.console.encryption-key") { Base64.getEncoder().encodeToString(ByteArray(32) { 3 }) }
             registry.add("app.webhooks.poll-interval") { "1h" }
         }
@@ -87,6 +90,12 @@ class ConsoleIntegrationTest {
             "TRUNCATE conversation_turn, order_event, customer_note, handoff, conversation_state, audio_asset, message_log, webhook_event, order_item, payment, customer_order, variant, product, delivery_zone, customer, whatsapp_account, seller_user, business CASCADE",
         ).update()
         graph.requests.clear()
+        // Meta's check of a pasted token (SEC.8): GET /{version}/{phone number id} answers with that id.
+        graph.default = { req ->
+            val number = Regex("^/vTEST/([0-9]+)$").find(req.path)?.groupValues?.get(1)
+            if (req.method == "GET" && number != null) FakeGraphApi.Response(200, """{"id":"$number","display_phone_number":"+233 24 000 0000"}""")
+            else FakeGraphApi.Response(200, """{"messaging_product":"whatsapp","messages":[{"id":"wamid.OUT${graph.requests.size}"}]}""")
+        }
     }
 
     // --- helpers -------------------------------------------------------------------------------------------
@@ -472,7 +481,7 @@ class ConsoleIntegrationTest {
         mvc.perform(post("/console/live").with(user(seller)).with(csrf()).param("live", "true"))
         assertEquals(0, count("SELECT count(*) FROM business WHERE agent_enabled"))
 
-        mvc.perform(post("/console/connect/manual").with(user(seller)).with(csrf()).param("phoneNumberId", "1000001"))
+        mvc.perform(post("/console/connect/manual").with(user(seller)).with(csrf()).param("phoneNumberId", "1000001").param("accessToken", "SHOP_TOKEN"))
         addProduct(seller, "Bag")
         mvc.perform(post("/console/zones").with(user(seller)).with(csrf()).param("name", "Osu").param("fee", "20"))
         mvc.perform(post("/console/live").with(user(seller)).with(csrf()).param("live", "true"))
@@ -526,8 +535,9 @@ class ConsoleIntegrationTest {
 
         // Another shop can't take the same number.
         val other = signUp("Other", "b@shop.test")
-        mvc.perform(post("/console/connect/manual").with(user(other)).with(csrf()).param("phoneNumberId", "1000002"))
+        mvc.perform(post("/console/connect/manual").with(user(other)).with(csrf()).param("phoneNumberId", "1000002").param("accessToken", "OTHER_TOKEN"))
         assertEquals(1, count("SELECT count(*) FROM whatsapp_account"))
+        assertEquals("+233 24 000 0000", jdbc.sql("SELECT display_phone FROM whatsapp_account").query(String::class.java).single(), "the number as Meta shows it")
 
         // Not live, so the agent stays out of it; the echo (on in this test) answers with the shop's token.
         val body = """
@@ -545,6 +555,60 @@ class ConsoleIntegrationTest {
         val sent = graph.requests.single { it.path.endsWith("/1000002/messages") && it.body.contains("You said: hi") }
         assertEquals(listOf("Bearer SHOP_TOKEN"), sent.headers["Authorization"])
         assertEquals(1, count("SELECT count(*) FROM customer WHERE business_id = :b", "b" to seller.businessId))
+    }
+
+    @Test
+    fun `connecting by hand needs a token that Meta confirms for that number (SEC_8)`() {
+        val seller = signUp("Shop", "a@shop.test")
+        mvc.perform(post("/console/connect/manual").with(user(seller)).with(csrf()).param("phoneNumberId", "1000003"))
+            .andExpect(redirectedUrl("/console/connect"))
+            .andExpect(flash().attribute("error", containsString("access token")))
+        assertEquals(0, count("SELECT count(*) FROM whatsapp_account"), "no token, no number")
+        assertTrue(graph.requests.none { it.method == "GET" }, "nothing was asked of Meta without a token")
+
+        graph.enqueue("/vTEST/1000003", FakeGraphApi.Response(400, """{"error":{"message":"Unsupported get request","code":100}}"""))
+        mvc.perform(post("/console/connect/manual").with(user(seller)).with(csrf()).param("phoneNumberId", "1000003").param("accessToken", "WRONG"))
+            .andExpect(flash().attribute("error", containsString("Meta didn't accept")))
+        assertEquals(0, count("SELECT count(*) FROM whatsapp_account"), "a token Meta refuses connects nothing")
+        val asked = graph.requests.single { it.method == "GET" }
+        assertEquals(listOf("Bearer WRONG"), asked.headers["Authorization"], "checked with the pasted token, not the platform's")
+
+        mvc.perform(post("/console/connect/manual").with(user(seller)).with(csrf()).param("phoneNumberId", "1000003").param("accessToken", "RIGHT"))
+            .andExpect(flash().attribute("notice", "WhatsApp number connected."))
+        assertEquals(1, count("SELECT count(*) FROM whatsapp_account WHERE access_token_enc IS NOT NULL"))
+    }
+
+    @Test
+    fun `five wrong passwords lock the login for that email, with the same error (SEC_8)`() {
+        signUp("Locked Shop", "locked@shop.test")
+        repeat(5) {
+            mvc.perform(post("/console/login").with(csrf()).param("email", "locked@shop.test").param("password", "wrong-password-$it"))
+                .andExpect(redirectedUrl("/console/login?error"))
+        }
+        mvc.perform(post("/console/login").with(csrf()).param("email", "LOCKED@shop.test").param("password", "long-enough-password"))
+            .andExpect(redirectedUrl("/console/login?error"))
+        signUp("Open Shop", "open@shop.test")
+        mvc.perform(post("/console/login").with(csrf()).param("email", "open@shop.test").param("password", "long-enough-password"))
+            .andExpect(redirectedUrl("/console"))
+    }
+
+    @Test
+    fun `pages send the security headers and a tight session cookie (SEC_8)`() {
+        val response = mvc.perform(get("/console/login")).andExpect(status().isOk).andReturn().response
+        val csp = response.getHeader("Content-Security-Policy")!!
+        assertTrue("base-uri 'none'" in csp && "object-src 'none'" in csp && "frame-ancestors 'none'" in csp, csp)
+        assertEquals("same-origin", response.getHeader("Referrer-Policy"))
+        assertTrue(response.getHeader("Permissions-Policy")!!.contains("microphone=(self)"))
+        assertTrue(response.getHeader("Permissions-Policy")!!.contains("camera=()"))
+    }
+
+    @Test
+    fun `sign-up refuses very long names (SEC_8)`() {
+        mvc.perform(
+            post("/console/signup").with(csrf()).param("shopName", "x".repeat(101)).param("displayName", "Owner")
+                .param("email", "long@shop.test").param("password", "long-enough-password").param("shopType", "GENERAL"),
+        ).andExpect(status().isOk).andExpect(content().string(containsString("at most 100 characters")))
+        assertEquals(0, count("SELECT count(*) FROM seller_user"))
     }
 
     @Test
@@ -768,6 +832,24 @@ class ConsoleIntegrationTest {
         mvc.perform(get("/console/orders").param("tab", "cancelled").with(user(ama))).andExpect(content().string(containsString("Akosua")))
     }
 
+    @Test
+    fun `the landing page is public, CSP-safe, and links signed-in sellers back to their shop`() {
+        val html = mvc.perform(get("/")).andExpect(status().isOk).andReturn().response.contentAsString
+        for (expected in listOf("Every chat becomes a confirmed order.", "/console/signup", "/console/login", "/site/landing.css", "Me pɛ sneakers")) {
+            assertTrue(html.contains(expected), "missing: $expected")
+        }
+        assertFalse(html.contains("style=\""), "inline styles break the CSP")
+        assertFalse(html.contains("<script>") || html.contains("fonts.googleapis"), "only our own scripts and fonts")
+        mvc.perform(get("/site/landing.css")).andExpect(status().isOk)
+        mvc.perform(get("/site/landing.js")).andExpect(status().isOk)
+        mvc.perform(get("/site/fonts/archivo-latin.woff2")).andExpect(status().isOk)
+        mvc.perform(get("/site/fonts/archivo-latin-ext.woff2")).andExpect(status().isOk)
+
+        val seller = signUp("Ama's Closet", "ama@shop.test")
+        val signedIn = mvc.perform(get("/").with(user(seller))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(signedIn.contains("Go to your shop") && !signedIn.contains(">Log in<"))
+    }
+
     // --- Phase I.6: customers ------------------------------------------------------------------------------
 
     @Test
@@ -816,6 +898,57 @@ class ConsoleIntegrationTest {
         mvc.perform(post("/console/customers/$akosua/notes/$note/delete").with(user(ama))).andExpect(status().isForbidden)  // no CSRF token
         mvc.perform(post("/console/customers/$akosua/notes/$note/delete").with(user(ama)).with(csrf())).andExpect(redirectedUrl("/console/customers/$akosua"))
         assertEquals(0, count("SELECT count(*) FROM customer_note WHERE id = :n", "n" to note))
+    }
+
+    @Test
+    fun `a seller can erase a customer - personal data goes, order totals stay (SEC_8)`() {
+        val ama = signUp("Ama's Closet", "ama@shop.test")
+        val kofi = signUp("Kofi's Kicks", "kofi@shop.test")
+        val akosua = seedSale(ama, "Akosua")
+        jdbc.sql("UPDATE customer SET phone = '233201234567', tags = ARRAY['VIP'] WHERE id = :c").param("c", akosua).update()
+        jdbc.sql("UPDATE customer_order SET delivery_location = 'House 4, Osu' WHERE customer_id = :c").param("c", akosua).update()
+        jdbc.sql("INSERT INTO customer_note (id, business_id, customer_id, text) VALUES (:id, :b, :c, 'Lives near the church')")
+            .param("id", UUID.randomUUID()).param("b", ama.businessId).param("c", akosua).update()
+
+        mvc.perform(post("/console/customers/$akosua/erase").with(user(kofi)).with(csrf())).andExpect(status().isNotFound)
+        assertEquals(1, count("SELECT count(*) FROM customer WHERE id = :c AND display_name = 'Akosua'", "c" to akosua), "another shop can't erase")
+        mvc.perform(post("/console/customers/$akosua/erase").with(user(ama))).andExpect(status().isForbidden)  // no CSRF token
+
+        mvc.perform(post("/console/customers/$akosua/erase").with(user(ama)).with(csrf())).andExpect(redirectedUrl("/console/customers/$akosua"))
+        assertEquals(1, count(
+            "SELECT count(*) FROM customer WHERE id = :c AND display_name = 'Erased customer' AND phone IS NULL AND tags = '{}' AND wa_user_id LIKE 'erased:%'",
+            "c" to akosua,
+        ))
+        assertEquals(0, count("SELECT count(*) FROM message_log WHERE customer_id = :c AND text IS NOT NULL", "c" to akosua))
+        assertEquals(0, count("SELECT count(*) FROM customer_note WHERE customer_id = :c", "c" to akosua))
+        assertEquals(0, count("SELECT count(*) FROM customer_order WHERE customer_id = :c AND (delivery_location IS NOT NULL OR delivery_region IS NOT NULL)", "c" to akosua))
+        assertEquals(1, count("SELECT count(*) FROM customer_order WHERE customer_id = :c AND total_minor = 45000 AND status = 'CONFIRMED'", "c" to akosua), "the order total stays")
+        val page = mvc.perform(get("/console/customers/$akosua").with(user(ama))).andExpect(status().isOk).andReturn().response.contentAsString
+        assertTrue(page.contains("Erased customer") && !page.contains("I want the sneakers") && !page.contains("Erase this customer"))
+        mvc.perform(post("/console/customers/$akosua/erase").with(user(ama)).with(csrf())).andExpect(status().isNotFound)  // already erased
+    }
+
+    @Autowired lateinit var purge: com.orderassistant.privacy.PayloadPurge
+
+    @Test
+    fun `raw payloads older than 30 days are cleared, newer ones and pending events are kept (SEC_8)`() {
+        val ama = signUp("Ama's Closet", "ama@shop.test")
+        val customer = chatCustomer(ama, "Esi", java.time.Duration.ofDays(40))
+        fun event(status: String, daysAgo: Long): UUID = UUID.randomUUID().also { id ->
+            jdbc.sql("INSERT INTO webhook_event (id, source, payload, status, received_at, processed_at) VALUES (:id, 'whatsapp', '{\"from\":\"233\"}', :s, now() - make_interval(days => :d), now() - make_interval(days => :d))")
+                .param("id", id).param("s", status).param("d", daysAgo.toInt()).update()
+        }
+        val oldDone = event("DONE", 40)
+        val oldPending = event("PENDING", 40)
+        val fresh = event("DONE", 2)
+        jdbc.sql("UPDATE message_log SET payload = '{\"from\":\"233\"}', created_at = now() - interval '40 days' WHERE customer_id = :c").param("c", customer).update()
+
+        purge.run()
+        assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE id = :e AND payload = '{}'::jsonb", "e" to oldDone))
+        assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE id = :e AND payload <> '{}'::jsonb", "e" to oldPending), "a pending event still needs its body")
+        assertEquals(1, count("SELECT count(*) FROM webhook_event WHERE id = :e AND payload <> '{}'::jsonb", "e" to fresh))
+        assertEquals(0, count("SELECT count(*) FROM message_log WHERE customer_id = :c AND payload IS NOT NULL", "c" to customer))
+        assertEquals(1, count("SELECT count(*) FROM message_log WHERE customer_id = :c AND text IS NOT NULL", "c" to customer), "the text stays")
     }
 
     // --- Phase I.7: insights -------------------------------------------------------------------------------

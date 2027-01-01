@@ -10,6 +10,13 @@ shop's data.
 
 ## 1. Where we are
 
+**Update 2027-01-01 (SEC.1, SEC.2 and the SEC.8 audit fixes done):** RLS is the backstop (gaps 1 and 3 below are
+closed), foreign keys carry `business_id` (V17), the app can log in as `oa_runtime` which owns nothing
+(`scripts/db-app-role.sh`; gap 2 is closed once that runs), login throttling and cookie/header settings are in (part
+of gap 4), and LLM turns are rate-limited (gap 5). Raw payloads are cleared after 30 days and a seller can erase a
+customer. Still open: audit trail (gap 6), key rotation (gap 7), roles and operator login, and SEC.5 (email, MFA).
+The table and list below describe the starting point before Phase SEC.
+
 What Phase S already gives us:
 
 | Area | Today |

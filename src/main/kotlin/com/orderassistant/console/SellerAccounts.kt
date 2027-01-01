@@ -89,6 +89,10 @@ class SignupService(
         val shopName = form.shopName.trim()
         val email = form.email.trim()
         if (shopName.isEmpty()) throw SignupException("Enter your shop's name.")
+        // SEC.8: names go into pages and prompts; emails have a standard maximum.
+        if (shopName.length > MAX_NAME) throw SignupException("Use a shop name of at most $MAX_NAME characters.")
+        if (form.displayName.trim().length > MAX_NAME) throw SignupException("Use a name of at most $MAX_NAME characters.")
+        if (email.length > MAX_EMAIL) throw SignupException("Enter a valid email address.")
         val type = com.orderassistant.shop.ShopType.of(form.shopType) ?: throw SignupException("Choose what kind of shop you have.")
         if (form.displayName.isBlank()) throw SignupException("Enter your name.")
         if (!emailPattern.matches(email)) throw SignupException("Enter a valid email address.")
@@ -97,7 +101,7 @@ class SignupService(
         if (form.password.toByteArray(Charsets.UTF_8).size > MAX_PASSWORD_BYTES) throw SignupException("Use a password of at most $MAX_PASSWORD_BYTES characters.")
         val hash = encoder.encode(form.password)!!
         return try {
-            platform.run { create(shopName, email, form.displayName, hash, type) }
+            platform.run { create(com.orderassistant.agent.PromptText.clean(shopName, MAX_NAME), email, com.orderassistant.agent.PromptText.clean(form.displayName, MAX_NAME), hash, type) }
         } catch (e: DuplicateKeyException) {
             // Two sign-ups with the same email at the same moment: the unique index catches the second.
             throw SignupException(EMAIL_TAKEN)
@@ -115,6 +119,8 @@ class SignupService(
 
     private companion object {
         const val MIN_PASSWORD = 10
+        const val MAX_NAME = 100
+        const val MAX_EMAIL = 254
         const val MAX_PASSWORD_BYTES = 72
         const val EMAIL_TAKEN = "There is already an account with that email. Log in instead."
         val emailPattern = Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")

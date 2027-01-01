@@ -29,6 +29,20 @@ class GuardRailsTest {
     }
 
     @Test
+    fun `bare amounts, percentages, confirmations, discounts and free delivery are caught (SEC_8)`() {
+        assertFalse(guard.check("For you the price is 250.").isValid, "a bare number after a price word is an amount")
+        assertTrue(guard.check("They cost 350, and we have sizes 38 to 44.").isValid, "350 is the real price")
+        assertTrue(guard.check("Delivery takes 2 days; the total comes when you confirm.").isValid)
+        assertFalse(guard.check("You get 20% off today!").isValid)
+        assertFalse(guard.check("Great, your order is confirmed.").isValid)
+        assertFalse(guard.check("I can give you a small discount on two pairs.").isValid)
+        assertTrue(guard.check("Sorry, we don't do discounts; our prices are fixed.").isValid, "saying there is no discount is fine")
+        assertFalse(guard.check("Delivery is free for you.").isValid, "Madina costs GHS 25, so nothing is free")
+        val freeZone = shop.copy(zones = shop.zones + DeliveryZone(UUID.randomUUID(), "Osu", emptyList(), 0))
+        assertTrue(PriceClaimGuardRail(freeZone).check("Delivery is free to Osu.").isValid, "a shop with a free area may say so")
+    }
+
+    @Test
     fun `no paid claims`() {
         assertFalse(guard.check("Your payment has been received, thanks!").isValid)
         assertFalse(guard.check("You have paid in full").isValid)

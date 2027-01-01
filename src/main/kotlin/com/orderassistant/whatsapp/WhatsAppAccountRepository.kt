@@ -18,6 +18,9 @@ data class WhatsAppAccount(
     val hasOwnToken: Boolean,
 )
 
+/** A connected number's encrypted token; [encrypted] is null for a number connected without one (before SEC.8). */
+data class ConnectedToken(val encrypted: String?)
+
 class PhoneNumberTakenException(phoneNumberId: String) : RuntimeException("Phone number id $phoneNumberId is connected to another shop")
 
 /** A business's connected WhatsApp number and its encrypted token (Phase S, G1). */
@@ -37,12 +40,13 @@ class WhatsAppAccountRepository(private val jdbc: JdbcClient, private val platfo
         }.optional().orElse(null)
 
     /**
-     * The encrypted token for the number that sends, or null (then the global dev token is used). Only the
-     * WhatsApp client's sending path calls this; it looks up by the sending number, on the platform role.
+     * The sending number's account: whether a shop connected it and its encrypted token (null when it has none).
+     * Null when no shop connected the number (the platform's own number). Only the WhatsApp client's sending path
+     * calls this; it looks up by the sending number, on the platform role.
      */
-    fun encryptedTokenFor(phoneNumberId: String): String? = platform.run {
+    fun tokenFor(phoneNumberId: String): ConnectedToken? = platform.run {
         jdbc.sql("SELECT access_token_enc FROM whatsapp_account WHERE phone_number_id = :p")
-            .param("p", phoneNumberId).query(String::class.java).optional().orElse(null)
+            .param("p", phoneNumberId).query { rs, _ -> ConnectedToken(rs.getString("access_token_enc")) }.optional().orElse(null)
     }
 
     /**

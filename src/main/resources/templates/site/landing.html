@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChatCounter: every chat becomes a confirmed order</title>
+  <meta name="description" content="ChatCounter answers your WhatsApp customers in English, Twi or Pidgin, in text or voice notes, and turns their messages into confirmed orders with your real prices, stock and delivery fees.">
+  <link rel="icon" th:href="@{/favicon.svg}" type="image/svg+xml">
+  <link rel="preload" th:href="@{/site/fonts/archivo-latin.woff2}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" th:href="@{/site/landing.css}">
+  <script th:src="@{/site/landing.js}" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap nav">
+  <a class="brand" th:href="@{/}">
+    <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="12" fill="#0E3B2C"/><path d="M9 12h14M9 17h10M9 22h6" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>
+    <span>ChatCounter</span>
+  </a>
+  <nav class="nav-links" aria-label="Main">
+    <a href="#how">How it works</a>
+    <a href="#features">What it does</a>
+    <a href="#faq">Questions</a>
+  </nav>
+  <div class="nav-actions">
+    <th:block th:if="${signedIn}">
+      <a class="btn btn-primary" th:href="@{/console}">Go to your shop</a>
+    </th:block>
+    <th:block th:unless="${signedIn}">
+      <a class="nav-login" th:href="@{/console/login}">Log in</a>
+      <a class="btn btn-primary" th:href="@{/console/signup}">Create your shop</a>
+    </th:block>
+  </div>
+</header>
+
+<main id="main">
+  <section class="wrap hero">
+    <div class="hero-copy">
+      <h1>Every chat becomes a confirmed order.</h1>
+      <p class="lead">ChatCounter answers your WhatsApp customers for you, in text or voice notes, in English, Twi or Pidgin. It writes up the order with your real prices, stock and delivery fees, and tells you when it's confirmed.</p>
+      <div class="actions">
+        <a class="btn btn-primary btn-lg" th:href="@{/console/signup}">Create your shop</a>
+        <a class="btn btn-outline btn-lg" href="#how">See how it works</a>
+      </div>
+      <p class="small">Keep your own number. Try it in a test chat first. Step in whenever you want.</p>
+    </div>
+
+    <div class="demo">
+      <div class="langs" role="group" aria-label="Customer's language">
+        <span class="small">Customer speaks</span>
+        <button class="lang" type="button" data-lang="twi" aria-pressed="true">Twi</button>
+        <button class="lang" type="button" data-lang="pidgin" aria-pressed="false">Pidgin</button>
+        <button class="lang" type="button" data-lang="en" aria-pressed="false">English</button>
+      </div>
+      <div class="chat" aria-live="polite">
+        <div class="bubble bubble-in">
+          <div class="voice">
+            <span class="play" aria-hidden="true"><svg width="12" height="14" viewBox="0 0 12 14"><path d="M1 1l10 6-10 6z" fill="#fff"/></svg></span>
+            <svg class="wave" width="120" height="24" viewBox="0 0 120 24" aria-hidden="true"><g fill="#9DB0A6"><rect x="0" y="9" width="3" height="6" rx="1.5"/><rect x="7" y="5" width="3" height="14" rx="1.5"/><rect x="14" y="1" width="3" height="22" rx="1.5"/><rect x="21" y="7" width="3" height="10" rx="1.5"/><rect x="28" y="3" width="3" height="18" rx="1.5"/><rect x="35" y="8" width="3" height="8" rx="1.5"/><rect x="42" y="4" width="3" height="16" rx="1.5"/><rect x="49" y="0" width="3" height="24" rx="1.5"/><rect x="56" y="6" width="3" height="12" rx="1.5"/><rect x="63" y="9" width="3" height="6" rx="1.5"/><rect x="70" y="3" width="3" height="18" rx="1.5"/><rect x="77" y="7" width="3" height="10" rx="1.5"/><rect x="84" y="2" width="3" height="20" rx="1.5"/><rect x="91" y="8" width="3" height="8" rx="1.5"/><rect x="98" y="5" width="3" height="14" rx="1.5"/><rect x="105" y="9" width="3" height="6" rx="1.5"/><rect x="112" y="10" width="3" height="4" rx="1.5"/></g></svg>
+            <span class="small">0:07</span>
+          </div>
+          <p class="heard" data-for="twi">“Me pɛ sneakers tuntum no, size 42. Fa bra Madina.”</p>
+          <p class="heard" data-for="pidgin" hidden>“Abeg I want the black sneakers, size 42. Deliver am for Madina.”</p>
+          <p class="heard" data-for="en" hidden>“Hi, I want the black sneakers in size 42, delivered to Madina.”</p>
+        </div>
+        <div class="bubble bubble-out">
+          Air sneakers, black, size 42: GHS&nbsp;450.<br>
+          Delivery to Madina: GHS&nbsp;25.<br>
+          Total GHS&nbsp;475. <span data-for="twi">Shall I confirm?</span><span data-for="pidgin" hidden>Make I confirm am?</span><span data-for="en" hidden>Shall I confirm?</span>
+        </div>
+        <div class="order">
+          <div class="order-head">
+            <span class="strong">Order 0142</span>
+            <span class="badge">Confirmed 10:42</span>
+          </div>
+          <div class="row line-top"><span>Air sneakers, black, 42</span><span class="num">GHS 450.00</span></div>
+          <div class="row"><span>Delivery, Madina</span><span class="num">GHS 25.00</span></div>
+          <div class="row line-top total"><span>Total</span><span class="num">GHS 475.00</span></div>
+          <span class="small">Price and stock from the shop, never guessed.</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-label="Shops it works for">
+    <div class="wrap band-inner">
+      <span class="strong">Built for how you sell:</span>
+      <span>Clothes and shoes</span><span>Food and cakes</span><span>Hair and beauty</span>
+      <span>Phones and gadgets</span><span>Pre-orders</span><span>Bookings</span>
+    </div>
+  </section>
+
+  <section id="how" class="wrap split">
+    <h2>Open shop in three steps.</h2>
+    <ol class="split-body steps">
+      <li><span class="step-n">1</span><div><h3>Connect your number</h3><p>Link the WhatsApp Business number your customers already know. No app for them to download.</p></div></li>
+      <li><span class="step-n">2</span><div><h3>Add your products</h3><p>Prices, sizes, colours, stock and a photo each. Upload a sheet or type them in. Add delivery areas and payment details.</p></div></li>
+      <li><span class="step-n">3</span><div><h3>Try it, then go live</h3><p>Chat with your own shop in the test chat. When it answers the way you would, switch it on.</p></div></li>
+    </ol>
+  </section>
+
+  <section class="tint">
+    <div class="wrap split">
+      <div class="split-head">
+        <h2>It never makes up a price.</h2>
+        <p>The assistant understands what the customer wants. The numbers come from your shop. Asked for a “last price”, it gives your fixed price or hands the chat to you.</p>
+      </div>
+      <div class="split-body card sources">
+        <div class="row sources-head"><span>What the customer sees</span><span>Where it comes from</span></div>
+        <div class="row line-top"><span>Prices and stock</span><span class="strong">your catalogue</span></div>
+        <div class="row line-top"><span>Delivery fee</span><span class="strong">your delivery areas</span></div>
+        <div class="row line-top"><span>“Paid”</span><span class="strong">the payment itself</span></div>
+        <div class="row line-top"><span>Discounts</span><span class="strong">only the ones you set</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="wrap split">
+    <h2>What you answer fifty times a day.</h2>
+    <div class="split-body features">
+      <div class="feature">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        <div><h3>Hears voice notes</h3><p>Customers who would rather talk than type get the same fast answer, in English, Twi or Pidgin.</p></div>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v12H4zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg>
+        <div><h3>Knows your products from a photo</h3><p>A customer sends a screenshot from your status. It finds the matching product and its price.</p></div>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/></svg>
+        <div><h3>Delivery fees, worked out</h3><p>Your own areas and prices, or by bus to any town in Ghana, with the station fee on the order.</p></div>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l8-4 8 4-8 4zM4 8v8l8 4 8-4V8M12 12v8"/></svg>
+        <div><h3>Stock that adds up</h3><p>Items are held when an order is confirmed and given back if it is cancelled. You never sell the last one twice.</p></div>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>
+        <div><h3>Bookings and pre-orders</h3><p>Salons book into your free times. Cakes and made-to-order items keep to your daily limit and deposit.</p></div>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4zM8 9h8M8 12h5"/></svg>
+        <div><h3>Your voice, your rules</h3><p>Name the assistant, pick its tone, set a minimum order, opening hours and away mode. Say a word and it calls you in.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="dark">
+    <div class="wrap split">
+      <div class="split-head">
+        <h2>Your whole shop on your phone.</h2>
+        <p>See every chat, every order and who still owes you. Take over a chat with one tap and hand it back when you're done. A short summary arrives each evening.</p>
+      </div>
+      <div class="split-body card console" aria-label="Example of the seller's screen">
+        <div class="row"><span class="strong big">Today</span><span class="small">Sample shop</span></div>
+        <div class="stats">
+          <div class="stat"><span class="small">Orders</span><span class="stat-n">14</span></div>
+          <div class="stat"><span class="small">Confirmed, GHS</span><span class="stat-n">3,420</span></div>
+          <div class="stat stat-strong"><span class="small">Needs you</span><span class="stat-n">2</span></div>
+        </div>
+        <div class="row line-top"><span>Akosua, 2 kaba dresses</span><span class="strong">Paid</span></div>
+        <div class="row line-top"><span>Yaw asked for the last price</span><span class="strong">Needs you</span></div>
+        <div class="row line-top"><span>Esi, Air sneakers size 42</span><span class="strong">Out for delivery</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq" class="wrap split">
+    <h2>Questions sellers ask.</h2>
+    <div class="split-body faq">
+      <details><summary>Do I need a new phone number?<span class="plus" aria-hidden="true"></span></summary><p>No. You connect the WhatsApp Business number your customers already message.</p></details>
+      <details><summary>What if a customer wants to talk to me?<span class="plus" aria-hidden="true"></span></summary><p>They can ask for you at any time, and you choose the words that call you in. You get the chat, take over, and hand it back when you are done.</p></details>
+      <details><summary>Which languages does it understand?<span class="plus" aria-hidden="true"></span></summary><p>English, Twi and Ghanaian Pidgin, in text and in voice notes. It answers in the language the customer uses.</p></details>
+      <details><summary>Can it get a price wrong?<span class="plus" aria-hidden="true"></span></summary><p>Prices, stock, delivery fees and payment status all come from your shop and your payments. The assistant only reports what the customer asked for.</p></details>
+      <details><summary>Is my customers’ data safe?<span class="plus" aria-hidden="true"></span></summary><p>Each shop only ever sees its own customers. Raw messages are cleared after 30 days, and you can erase any customer who asks.</p></details>
+    </div>
+  </section>
+
+  <section class="wrap cta-wrap">
+    <div class="cta">
+      <div>
+        <h2>Stop typing the same price fifty times.</h2>
+        <p>Set up your shop, try it in the test chat, and switch it on when it answers the way you would.</p>
+      </div>
+      <a class="btn btn-light btn-lg" th:href="@{/console/signup}">Create your shop</a>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <span th:text="|© ${year} ChatCounter|">© 2027 ChatCounter</span>
+    <a th:href="@{/console/login}">Seller log in</a>
+    <span class="foot-note">WhatsApp is a trademark of Meta. ChatCounter uses the official WhatsApp Business Platform.</span>
+  </div>
+</footer>
+</body>
+</html>

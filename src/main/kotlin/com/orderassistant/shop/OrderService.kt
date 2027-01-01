@@ -373,7 +373,8 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
         ).param("b", businessId).param("c", customerId)
             .query(UUID::class.java).optional().orElse(null)?.let { view(businessId, it) }
 
-    fun view(businessId: UUID, orderId: UUID): OrderView? {
+    /** [customerId], when given, must own the order (a button press names an order id; SEC.8). */
+    fun view(businessId: UUID, orderId: UUID, customerId: UUID? = null): OrderView? {
         val lines = jdbc.sql(
             """
             SELECT $LINE_COLUMNS
@@ -388,9 +389,9 @@ class OrderService(private val jdbc: JdbcClient, private val mapper: ObjectMappe
             """
             SELECT id, status, delivery_location, delivery_time_text, delivery_fee_minor, total_minor, created_at,
                    delivery_by_bus, deposit_minor, scheduled_at, scheduled_end, service_location, pickup
-            FROM customer_order WHERE id = :o AND business_id = :b
+            FROM customer_order WHERE id = :o AND business_id = :b AND (CAST(:c AS uuid) IS NULL OR customer_id = CAST(:c AS uuid))
             """.trimIndent(),
-        ).param("o", orderId).param("b", businessId)
+        ).param("o", orderId).param("b", businessId).param("c", customerId)
             .query { rs, _ ->
                 OrderView(
                     rs.getObject("id", UUID::class.java), OrderStatus.valueOf(rs.getString("status")),

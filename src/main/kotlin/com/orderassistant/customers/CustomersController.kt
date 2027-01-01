@@ -146,6 +146,17 @@ class CustomersController(
         return back(customerId)
     }
 
+    /** SEC.8: the customer asked the shop to delete their data. Orders and totals stay; see [CustomersRepository.erase]. */
+    @PostMapping("/{customerId}/erase")
+    fun erase(@AuthenticationPrincipal seller: SellerPrincipal, @PathVariable customerId: UUID, flash: RedirectAttributes): String {
+        if (!customers.erase(seller.businessId, customerId)) throw ResponseStatusException(HttpStatus.NOT_FOUND)
+        log.info("Seller {} erased customer {} (business {})", seller.userId, customerId, seller.businessId)
+        flash.addFlashAttribute("notice", "Customer erased. Their name, number, messages, notes and addresses are gone; order totals are kept.")
+        return back(customerId)
+    }
+
+    private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
+
     private fun currency(shop: UUID) = businesses.findById(shop)?.currency ?: "GHS"
 
     private fun back(customerId: UUID) = "redirect:/console/customers/$customerId"

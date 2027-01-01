@@ -387,6 +387,9 @@ class ReplyComposer(private val shop: ShopContext) {
     /** P4.1: a voice note with no words we could make out (silence, noise). */
     fun voiceUnclear(): TextReply = TextReply(say(MessageKey.VOICE_UNCLEAR))
 
+    /** SEC.8: the customer sent more than the rate limit allows; no LLM call is made. */
+    fun busy(): TextReply = TextReply(say(MessageKey.BUSY))
+
     /** P4.1: a voice note longer than we listen to (app.voice.max-bytes). */
     fun voiceTooLong(): TextReply = TextReply(
         "Sorry, that voice note is too long for me. Could you send a shorter one, or type your order?",

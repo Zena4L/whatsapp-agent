@@ -98,6 +98,13 @@ class PriceClaimGuardRail(private val shop: ShopContext) : AssistantMessageGuard
         val unknown = amountsMinor(text).filter { it !in allowed }
         if (unknown.isNotEmpty()) return fail("unknown-amount", "Amounts not from the database: $unknown")
         if (paidClaim.containsMatchIn(text)) return fail("paid-claim", "Claims a payment status")
+        // SEC.8: a number straight after a price word ("it costs 250") is an amount too, even without "GHS".
+        val bare = barePriceMinor(text).filter { it !in allowed }
+        if (bare.isNotEmpty()) return fail("unknown-amount", "Amounts not from the database: $bare")
+        if (percentage.containsMatchIn(text)) return fail("percentage", "States a percentage (discounts come only from the shop's prices)")
+        if (confirmedClaim.containsMatchIn(text)) return fail("confirmed-claim", "Says an order is confirmed (only the customer's yes confirms)")
+        if (discountPromise.containsMatchIn(text)) return fail("discount-promise", "Promises a discount or lower price")
+        if (freeDelivery.containsMatchIn(text) && shop.zones.none { it.feeMinor == 0L }) return fail("free-delivery", "Says delivery is free, but no area has a free fee")
         return OK
     }
 
@@ -111,6 +118,26 @@ class PriceClaimGuardRail(private val shop: ShopContext) : AssistantMessageGuard
             "\\b(payment (has been |was |is )?(received|confirmed|successful)|(you have|you've|has been|is) (fully |already )?paid|paid in full)\\b",
             RegexOption.IGNORE_CASE,
         )
+
+        private val barePrice = Regex(
+            "\\b(?:price|prices|cost|costs|costing|total|pay|fee|fees|charge|charges|sells? for|going for)\\b(?:\\s+(?:is|are|of|will be|would be|comes to|just|only))?\\s*:?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\b(?!\\s*(?:%|pieces?|pcs|items?|days?|hours?|mins?|minutes?|am|pm))",
+            RegexOption.IGNORE_CASE,
+        )
+        private val percentage = Regex("[0-9]\\s*(?:%|percent\\b|per cent\\b)", RegexOption.IGNORE_CASE)
+        private val confirmedClaim = Regex(
+            "\\b(your order (is|has been|was) (now )?confirmed|i('ve| have) confirmed (your|the) order|order confirmed)\\b",
+            RegexOption.IGNORE_CASE,
+        )
+        private val discountPromise = Regex(
+            "\\b(i|we)\\s*(can|could|will|'ll|would)\\s+(give|offer|do|make)\\b.{0,25}\\b(discount|cheaper|lower price|reduced price|reduction|less)\\b" +
+                "|\\b(you('ll| will)? (get|have)|here'?s)\\b.{0,15}\\b(a |an )?(discount|reduction)\\b",
+            RegexOption.IGNORE_CASE,
+        )
+        private val freeDelivery = Regex("\\b(free delivery|delivery is free|deliver (it )?for free|free shipping|no delivery (fee|charge))\\b", RegexOption.IGNORE_CASE)
+
+        fun barePriceMinor(text: String): List<Long> = barePrice.findAll(text).mapNotNull { m ->
+            m.groupValues[1].replace(",", "").toBigDecimalOrNull()?.movePointRight(2)?.toLong()
+        }.toList()
 
         fun amountsMinor(text: String): List<Long> = amount.findAll(text).mapNotNull { m ->
             val raw = (m.groupValues[1].ifEmpty { m.groupValues[2] }).replace(",", "")

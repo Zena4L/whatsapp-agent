@@ -14,7 +14,7 @@ class WhatsAppClientTest {
     private val graph = FakeGraphApi()
     private val sleeps = mutableListOf<Long>()
     private val client = WhatsAppClient(
-        WhatsAppProperties(accessToken = "TEST_TOKEN", graphBaseUrl = graph.baseUrl, graphApiVersion = "vTEST"),
+        WhatsAppProperties(accessToken = "TEST_TOKEN", graphBaseUrl = graph.baseUrl, graphApiVersion = "vTEST", extraMediaHosts = listOf("127.0.0.1")),
         sleeper = { sleeps += it },
     )
     private val mapper = jacksonObjectMapper()
@@ -162,5 +162,27 @@ class WhatsAppClientTest {
         )
         assertThrows<java.net.ConnectException> { offline.sendText("PNID", "2332", "Hello") }
         assertEquals(2, sleeps.size, "3 attempts, 2 backoffs")
+    }
+
+    @Test
+    fun `media tokens go only to Meta hosts (SEC_8)`() {
+        graph.enqueue("/EVIL", FakeGraphApi.Response(200, """{"url":"https://attacker.example/steal","mime_type":"audio/ogg"}"""))
+        assertThrows<WhatsAppApiException> { client.downloadMedia("EVIL") }
+        assertTrue(graph.requests.none { it.path.contains("steal") })
+        val strict = WhatsAppClient(WhatsAppProperties(accessToken = "T", graphBaseUrl = graph.baseUrl, graphApiVersion = "vTEST"), sleeper = {})
+        graph.enqueue("/LOCAL", FakeGraphApi.Response(200, """{"url":"${graph.baseUrl}/files/local"}"""))
+        assertThrows<WhatsAppApiException> { strict.downloadMedia("LOCAL") }
+        assertTrue(graph.requests.none { it.path == "/files/local" }, "a plain-http local URL is refused unless listed")
+    }
+
+    @Test
+    fun `verifyNumber asks Meta with the pasted token and checks the id (SEC_8)`() {
+        graph.enqueue("/vTEST/123456", FakeGraphApi.Response(200, """{"id":"123456","display_phone_number":"+233 24 000 0000"}"""))
+        assertEquals("+233 24 000 0000", client.verifyNumber("123456", "PASTED").displayPhoneNumber)
+        assertEquals(listOf("Bearer PASTED"), graph.requests.last().headers["Authorization"])
+        graph.enqueue("/vTEST/123456", FakeGraphApi.Response(200, """{"id":"999"}"""))
+        assertThrows<WhatsAppApiException> { client.verifyNumber("123456", "PASTED") }
+        graph.enqueue("/vTEST/123456", FakeGraphApi.Response(401, """{"error":{"message":"Invalid OAuth access token","code":190}}"""))
+        assertThrows<WhatsAppApiException> { client.verifyNumber("123456", "PASTED") }
     }
 }

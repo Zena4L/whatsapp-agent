@@ -100,6 +100,15 @@
         </ul>
         <p class="small muted" th:if="${orders.isEmpty()}">No orders yet.</p>
       </div>
+
+      <div class="card stack-sm" th:unless="${c.name == 'Erased customer'}">
+        <h2>Erase this customer</h2>
+        <p class="small muted">When a customer asks you to delete their data. Removes their name, number, messages, voice-note text, notes and addresses. Orders and totals stay for your records. This can't be undone.</p>
+        <form method="post" th:action="@{/console/customers/{id}/erase(id=${c.id})}"
+              data-confirm="Erase this customer's name, number, messages, notes and addresses? This can't be undone.">
+          <button class="btn btn-danger" type="submit">Erase customer</button>
+        </form>
+      </div>
     </div>
   </div>
 </section>

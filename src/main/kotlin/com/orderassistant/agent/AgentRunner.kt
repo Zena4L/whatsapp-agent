@@ -28,6 +28,7 @@ import com.orderassistant.whatsapp.Modality
 import com.orderassistant.whatsapp.NormalizedMessage
 import com.orderassistant.whatsapp.WhatsAppClient
 import org.slf4j.LoggerFactory
+import java.time.Duration
 
 class AgentTurnFailedException(message: String) : RuntimeException(message)
 
@@ -53,6 +54,8 @@ class AgentRunner(
     private val voice: VoiceNotes? = null,
     /** Phase C.7: matches customers' photos to products; null in tests that don't need it. */
     private val photos: com.orderassistant.photos.CustomerPhotos? = null,
+    /** SEC.8: per-customer and per-shop turn limits. */
+    private val limiter: com.orderassistant.security.RateLimiter = com.orderassistant.security.RateLimiter(),
 ) : InboundMessageHandler {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -68,10 +71,26 @@ class AgentRunner(
     fun runTurn(
         message: NormalizedMessage, context: InboundContext, sender: MessageSender, heard: Heard? = null,
         seen: com.orderassistant.photos.PhotoMatch? = null,
+        /** The console test chat has its own, per-seller limit (TestChatService). */
+        limited: Boolean = true,
     ): List<AssistantMessage> {
         val shop = shops.load(context.business)
+        if (limited && overLimit(context)) {
+            log.info("Rate limit: message {} from customer {} not sent to the LLM", message.waMessageId, context.customer.id)
+            if (!customers.botPaused(context.business.id, context.customer.id) && limiter.once("busy:${context.customer.id}", Duration.ofMinutes(1))) {
+                val turn = Turn(context.business, context.customer, message.capped(), context.messageLogId, shop,
+                    states.load(context.business.id, context.customer.id, props.draftMaxAge))
+                val outbox = WhatsAppOutbox(sender, messages, turn)
+                outbox.add(ReplyComposer(shop).busy())
+                val sent = outbox.replies
+                outbox.flush()
+                return sent
+            }
+            return emptyList()
+        }
         // Listened to first, so a seller who took the chat over can read what the customer said.
-        val (heardMessage, voiceResult) = listen(message, context, shop, heard)
+        val (heardRaw, voiceResult) = listen(message, context, shop, heard)
+        val heardMessage = heardRaw.capped()
         // Phase I.4: the seller took over this chat, so the bot stays quiet (the message is still logged and shown).
         if (customers.botPaused(context.business.id, context.customer.id)) {
             log.info("Bot paused for customer {}: message {} left for the seller", context.customer.id, message.waMessageId)
@@ -123,6 +142,17 @@ class AgentRunner(
         outbox.flush()
         return sent
     }
+
+    /** SEC.8: true when this customer or shop has started too many turns lately (each call counts one). */
+    private fun overLimit(context: InboundContext): Boolean {
+        val customerOk = limiter.tryAcquire("customer:${context.customer.id}", props.customerTurnsPerMinute, Duration.ofMinutes(1))
+        val shopOk = customerOk && limiter.tryAcquire("shop:${context.business.id}", props.shopTurnsPerHour, Duration.ofHours(1))
+        return !shopOk
+    }
+
+    /** SEC.8: only the first [AgentProperties.maxCustomerText] characters of a message reach any prompt. */
+    private fun NormalizedMessage.capped(): NormalizedMessage =
+        if ((text?.length ?: 0) <= props.maxCustomerText) this else copy(text = text!!.take(props.maxCustomerText))
 
     /** What starts the turn. Null means nothing to answer (a reaction or an unsupported message type). */
     private fun trigger(turn: Turn, sender: MessageSender, heard: Heard?): Any? {

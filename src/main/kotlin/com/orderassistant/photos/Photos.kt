@@ -22,7 +22,7 @@ object PhotoResizer {
 
     /** [bytes] as a JPEG no larger than [maxSide] on its longest side, or null when it isn't a JPEG/PNG/GIF/BMP picture. */
     fun toJpeg(bytes: ByteArray, maxSide: Int = MAX_SIDE): ByteArray? {
-        val source = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull() ?: return null
+        val source = decodeSmall(bytes, maxSide) ?: return null
         val scale = minOf(1.0, maxSide.toDouble() / maxOf(source.width, source.height))
         val w = maxOf(1, (source.width * scale).toInt()); val h = maxOf(1, (source.height * scale).toInt())
         // Drawn onto white: PNG transparency would otherwise turn black in a JPEG.
@@ -44,6 +44,31 @@ object PhotoResizer {
         }
         return buffer.toByteArray()
     }
+
+    /** Largest picture we decode at all, in pixels; a phone photo is 12-50 MP, so 60 MP is generous. */
+    const val MAX_PIXELS = 60_000_000L
+
+    /**
+     * SEC.8: reads the picture's size from its header first and refuses one over [MAX_PIXELS] (a small file can claim
+     * 60000 x 60000 pixels and run the server out of memory), then decodes only every n-th pixel, so no more than
+     * about 2 x [maxSide] on a side is ever held in memory. Null for anything that isn't a readable picture.
+     */
+    internal fun decodeSmall(bytes: ByteArray, maxSide: Int): BufferedImage? = runCatching {
+        ImageIO.createImageInputStream(ByteArrayInputStream(bytes)).use { input ->
+            input ?: return null
+            val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: return null
+            try {
+                reader.setInput(input, true, true)
+                val w = reader.getWidth(0).toLong(); val h = reader.getHeight(0).toLong()
+                if (w <= 0 || h <= 0 || w * h > MAX_PIXELS) return null
+                val step = maxOf(1, (maxOf(w, h) / (2L * maxSide)).toInt())
+                val param = reader.defaultReadParam.apply { setSourceSubsampling(step, step, 0, 0) }
+                reader.read(0, param)
+            } finally {
+                reader.dispose()
+            }
+        }
+    }.getOrNull()
 
     fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }

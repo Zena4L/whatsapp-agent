@@ -37,10 +37,12 @@ class WhatsAppConfig {
 
     @Bean fun tokenCipher(console: ConsoleProperties) = TokenCipher(console.encryptionKey)
 
-    /** Sends with the business's own token when it connected one (Phase S, G1), else the global token. */
+    /** Sends with the business's own token when it connected one (Phase S, G1); see [SendingToken] for the rest. */
     @Bean
     fun whatsAppClient(props: WhatsAppProperties, accounts: WhatsAppAccountRepository, cipher: TokenCipher) =
-        WhatsAppClient(props, tokenFor = { phoneNumberId -> accounts.encryptedTokenFor(phoneNumberId)?.let(cipher::decrypt) })
+        WhatsAppClient(props, tokenFor = { phoneNumberId ->
+            SendingToken.choose(phoneNumberId, accounts.tokenFor(phoneNumberId), props.platformPhoneNumberId, cipher::decrypt, props.localGraph)
+        })
 
     @Bean fun inboundNormalizer() = InboundNormalizer()
 
@@ -77,7 +79,10 @@ class WhatsAppConfig {
     fun seedDevBusiness(
         businesses: BusinessRepository, shops: ShopRepository, props: WhatsAppProperties, dev: DevSeedProperties,
     ) = ApplicationRunner {
-        if (dev.seedPhoneNumberId.isNotBlank()) {
+        if (dev.seedPhoneNumberId.isNotBlank() && !dev.enabled) {
+            log.info("Dev seed skipped: DEV_ENABLED is off (the platform number is not turned into a sample shop)")
+        }
+        if (dev.enabled && dev.seedPhoneNumberId.isNotBlank()) {
             val b = businesses.ensure("Dev business (test number)", dev.seedPhoneNumberId)
             log.info("Dev business ready: {} for phone number id {}", b.id, dev.seedPhoneNumberId)
             if (dev.seedCatalog.isNotBlank()) {
@@ -90,5 +95,25 @@ class WhatsAppConfig {
         }
         if (props.appSecret.isBlank()) log.warn("WHATSAPP_APP_SECRET is not set: every webhook POST will be rejected")
         if (props.verifyToken.isBlank()) log.warn("WHATSAPP_VERIFY_TOKEN is not set: Meta's webhook verification will fail")
+    }
+}
+
+/** SEC.8: which token a number sends with. */
+object SendingToken {
+    /**
+     * The shop's own token when it connected one. Null (meaning the platform's token) only for a number no shop
+     * connected, or the platform's own number. A number a shop connected without a token throws: it never sends
+     * with the platform's token, so a shop can't use a number just by typing its id. Against a local fake Graph
+     * ([localGraph]) nothing reaches Meta, so such a number falls back to the platform token as before.
+     */
+    fun choose(
+        phoneNumberId: String, connected: ConnectedToken?, platformPhoneNumberId: String, decrypt: (String) -> String,
+        localGraph: Boolean = false,
+    ): String? {
+        if (connected == null) return null
+        connected.encrypted?.let { return decrypt(it) }
+        if (localGraph) return null
+        if (platformPhoneNumberId.isNotBlank() && phoneNumberId == platformPhoneNumberId) return null
+        throw IllegalStateException("Number $phoneNumberId was connected without its own access token; the shop must connect it again with one")
     }
 }

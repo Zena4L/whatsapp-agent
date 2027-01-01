@@ -86,16 +86,28 @@ class VoiceNotes(
         val heard = when {
             audio.isEmpty() -> Heard(null, 0, VoiceProblem.NO_SPEECH)
             audio.size > props.maxBytes -> Heard(null, 0, VoiceProblem.TOO_LONG)
+            // SEC.8: only audio types we know go to ffmpeg at all.
+            !AudioConverter.acceptedType(mimeType) -> Heard(null, 0, VoiceProblem.NO_SPEECH)
             else -> {
                 val result = try {
                     listener.listen(audio, hint)
                 } catch (e: Exception) {
+                    // A file ffmpeg can't read stays unreadable: answer "couldn't make it out" instead of retrying.
+                    if (generateSequence<Throwable>(e) { it.cause }.any { it is AudioConversionException && "timed out" !in (it.message ?: "") }) {
+                        return Heard(null, 0, VoiceProblem.NO_SPEECH).also { save(businessId, messageLogId, mediaId, mimeType, audio, it) }
+                    }
                     throw VoiceUnavailableException("Could not listen to voice note $messageLogId: ${e.message}", e)
                 }
                 val text = clean(result.text)
                 Heard(text, result.convertMs + result.listenMs, if (text == null) VoiceProblem.NO_SPEECH else null)
             }
         }
+        save(businessId, messageLogId, mediaId, mimeType, audio, heard)
+        log.info("Voice note {} heard in {} ms: {}", messageLogId, heard.listenMs, heard.transcript?.let { "${it.length} chars" } ?: "nothing (${heard.problem})")
+        return heard
+    }
+
+    private fun save(businessId: UUID, messageLogId: UUID, mediaId: String, mimeType: String?, audio: ByteArray, heard: Heard) {
         tx.executeWithoutResult {
             jdbc.sql(
                 """
@@ -104,14 +116,12 @@ class VoiceNotes(
                 ON CONFLICT (message_log_id) DO NOTHING
                 """.trimIndent(),
             ).param("id", UUID.randomUUID()).param("b", businessId).param("m", messageLogId).param("media", mediaId)
-                .param("mime", mimeType).param("sha", sha256(audio)).param("size", audio.size.toLong()).param("t", heard.transcript).update()
+                .param("mime", mimeType?.take(100)).param("sha", sha256(audio)).param("size", audio.size.toLong()).param("t", heard.transcript).update()
             if (heard.transcript != null) {
                 jdbc.sql("UPDATE message_log SET text = :t WHERE id = :id AND text IS NULL")
                     .param("t", heard.transcript).param("id", messageLogId).update()
             }
         }
-        log.info("Voice note {} heard in {} ms: {}", messageLogId, heard.listenMs, heard.transcript?.let { "${it.length} chars" } ?: "nothing (${heard.problem})")
-        return heard
     }
 
     companion object {

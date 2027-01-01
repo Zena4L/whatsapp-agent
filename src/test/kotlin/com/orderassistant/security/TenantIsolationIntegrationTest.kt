@@ -157,6 +157,21 @@ class TenantIsolationIntegrationTest {
     }
 
     @Test
+    fun `a row can't point at another shop's rows, even for the owner or platform work (SEC_8)`() {
+        val bVariant = owner.sql("SELECT id FROM variant WHERE business_id = :b").param("b", B).query(UUID::class.java).single()
+        assertThrows<DataAccessException> {
+            owner.sql("INSERT INTO order_item (id, business_id, order_id, variant_id, qty, unit_price_minor) VALUES (:id, :a, :o, :v, 1, 1)")
+                .param("id", UUID.randomUUID()).param("a", A).param("o", orderOf.getValue(A)).param("v", bVariant).update()
+        }
+        assertThrows<DataAccessException> {
+            platform.run {
+                app.sql("INSERT INTO customer_order (id, business_id, customer_id, status) VALUES (:id, :a, :c, 'PENDING_CONFIRMATION')")
+                    .param("id", UUID.randomUUID()).param("a", A).param("c", customerOf.getValue(B)).update()
+            }
+        }
+    }
+
+    @Test
     fun `no shop means no transaction, and no rows outside one`() {
         val refused = assertThrows<org.springframework.transaction.CannotCreateTransactionException> { tx.execute { count("SELECT count(*) FROM product") } }
         assertTrue(refused.cause is IllegalStateException, refused.toString())

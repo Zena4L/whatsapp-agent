@@ -20,4 +20,21 @@ data class WhatsAppProperties(
     val maxAttempts: Int = 3,
     val initialBackoff: Duration = Duration.ofMillis(500),
     val requestTimeout: Duration = Duration.ofSeconds(20),
-)
+    /** Longest a media download may take in all, headers and body (SEC.8). */
+    val downloadDeadline: Duration = Duration.ofSeconds(60),
+    /** Media hosts allowed besides Meta's, for a local fake Graph API only (dev-chat sets `localhost`). */
+    val extraMediaHosts: List<String> = emptyList(),
+    /** The platform's own number (WHATSAPP_PHONE_NUMBER_ID): the only one that may send with [accessToken] while a shop has connected it. */
+    val platformPhoneNumberId: String = "",
+) {
+    /**
+     * True when the Graph API is a fake on this machine (dev-chat on localhost:8099, tests): nothing reaches Meta,
+     * so connect-by-hand skips the Meta check and numbers may send with the platform token, as before SEC.8.
+     */
+    val localGraph: Boolean
+        get() = runCatching { java.net.URI.create(graphBaseUrl).host }.getOrNull()?.lowercase() in LOCAL_HOSTS
+
+    private companion object {
+        val LOCAL_HOSTS = setOf("localhost", "127.0.0.1", "[::1]", "::1")
+    }
+}

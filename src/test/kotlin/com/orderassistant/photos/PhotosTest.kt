@@ -26,6 +26,33 @@ class PhotosTest {
     private val sandals = product("SND-LEA", "Leather sandals", 18000)
     private val shop = ShopContext(biz, null, null, listOf(dress, sandals), emptyList())
 
+    /** A valid PNG of a few hundred bytes whose header claims [w] x [h] pixels (a "decompression bomb"). */
+    private fun pngClaiming(w: Int, h: Int): ByteArray {
+        fun chunk(type: String, data: ByteArray): ByteArray {
+            val crc = java.util.zip.CRC32().apply { update(type.toByteArray()); update(data) }.value
+            return java.nio.ByteBuffer.allocate(12 + data.size).putInt(data.size).put(type.toByteArray()).put(data).putInt(crc.toInt()).array()
+        }
+        val ihdr = java.nio.ByteBuffer.allocate(13).putInt(w).putInt(h).put(8).put(0).put(0).put(0).put(0).array()
+        val idat = java.io.ByteArrayOutputStream().also { out -> java.util.zip.DeflaterOutputStream(out).use { it.write(ByteArray(1000)) } }.toByteArray()
+        return byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10) + chunk("IHDR", ihdr) + chunk("IDAT", idat) + chunk("IEND", ByteArray(0))
+    }
+
+    @Test
+    fun `a picture claiming too many pixels is refused before it is decoded (SEC_8)`() {
+        val bomb = pngClaiming(60_000, 60_000)
+        assertTrue(bomb.size < 1000)
+        val started = System.nanoTime()
+        assertNull(PhotoResizer.toJpeg(bomb))
+        assertTrue(System.nanoTime() - started < 2_000_000_000L, "refused from the header, without decoding 3.6 billion pixels")
+    }
+
+    @Test
+    fun `a big photo is decoded at reduced size and still comes out right`() {
+        val jpeg = PhotoResizer.toJpeg(FakeSpotter.png(4000, 2000))!!
+        val img = ImageIO.read(jpeg.inputStream())
+        assertEquals(512, img.width); assertEquals(256, img.height)
+    }
+
     @Test
     fun `photos are made into small JPEGs, and files that aren't pictures are refused`() {
         val jpeg = PhotoResizer.toJpeg(FakeSpotter.png(1200, 600))!!

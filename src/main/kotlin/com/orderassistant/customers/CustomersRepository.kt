@@ -185,6 +185,54 @@ class CustomersRepository(private val jdbc: JdbcClient) {
         jdbc.sql("DELETE FROM customer_note WHERE business_id = :b AND customer_id = :c AND id = :n")
             .param("b", businessId).param("c", customerId).param("n", noteId).update() == 1
 
+    /**
+     * SEC.8 "Erase this customer" (Act 843): removes what identifies the customer and what they wrote, keeps orders,
+     * totals and statuses so the shop's books and insights still add up. The WhatsApp id is replaced by its hash, so
+     * it can't be read back; if they message again they start as a new customer. False when not this shop's customer.
+     */
+    @PreAuthorize(CAN_EDIT)
+    fun erase(businessId: UUID, customerId: UUID): Boolean {
+        val found = jdbc.sql(
+            """
+            UPDATE customer SET display_name = 'Erased customer', phone = NULL, tags = '{}',
+                   wa_user_id = 'erased:' || encode(sha256(convert_to(wa_user_id, 'UTF8')), 'hex')
+            WHERE business_id = :b AND id = :c AND NOT is_test AND wa_user_id NOT LIKE 'erased:%'
+            """.trimIndent(),
+        ).param("b", businessId).param("c", customerId).update() == 1
+        if (!found) return false
+        fun run(sql: String) = jdbc.sql(sql.trimIndent()).param("b", businessId).param("c", customerId).update()
+        run(
+            """
+            UPDATE audio_asset SET transcript = NULL, storage_path = NULL
+            WHERE business_id = :b AND message_log_id IN (SELECT id FROM message_log WHERE business_id = :b AND customer_id = :c)
+            """,
+        )
+        run("UPDATE message_log SET text = NULL, payload = NULL WHERE business_id = :b AND customer_id = :c")
+        run("UPDATE conversation_turn SET products = '[]', missing_detail = NULL WHERE business_id = :b AND customer_id = :c")
+        run("DELETE FROM conversation_state WHERE business_id = :b AND customer_id = :c")
+        run("DELETE FROM customer_note WHERE business_id = :b AND customer_id = :c")
+        run(
+            """
+            UPDATE customer_order SET delivery_location = NULL, delivery_time_text = NULL, delivery_region = NULL,
+                   delivery_lat = NULL, delivery_lng = NULL
+            WHERE business_id = :b AND customer_id = :c
+            """,
+        )
+        run(
+            """
+            UPDATE order_item SET details = '[]'
+            WHERE business_id = :b AND order_id IN (SELECT id FROM customer_order WHERE business_id = :b AND customer_id = :c)
+            """,
+        )
+        run(
+            """
+            UPDATE payment SET raw = NULL
+            WHERE business_id = :b AND order_id IN (SELECT id FROM customer_order WHERE business_id = :b AND customer_id = :c)
+            """,
+        )
+        return true
+    }
+
     companion object {
         const val CAN_READ = "hasAuthority('INSIGHTS_VIEW') and @tenant.owns(#businessId)"
         const val CAN_EDIT = "hasAuthority('CUSTOMER_EDIT') and @tenant.owns(#businessId)"

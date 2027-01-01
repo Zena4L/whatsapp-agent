@@ -69,9 +69,9 @@
             <input id="displayPhone" name="displayPhone" type="tel" placeholder="+233 24 123 4567">
           </div>
           <div class="field wide">
-            <label for="accessToken">Access token <span class="muted">(optional)</span></label>
-            <input id="accessToken" name="accessToken" type="password" autocomplete="off" aria-describedby="token-hint">
-            <span class="hint" id="token-hint">Stored encrypted. Leave empty to send with the server's own token.</span>
+            <label for="accessToken">Access token <span class="muted" th:unless="${connectChecksToken}">(optional)</span></label>
+            <input id="accessToken" name="accessToken" type="password" autocomplete="off" th:required="${connectChecksToken}" aria-describedby="token-hint">
+            <span class="hint" id="token-hint" th:text="${connectChecksToken} ? 'We check it with Meta before connecting, then store it encrypted.' : 'Local test setup: not checked with Meta. Leave it empty to use the server\'s token.'">We check it with Meta before connecting, then store it encrypted.</span>
           </div>
         </div>
         <div class="row"><button class="btn btn-primary" type="submit">Connect number</button></div>

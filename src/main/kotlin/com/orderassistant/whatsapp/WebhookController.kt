@@ -36,7 +36,8 @@ class WebhookController(
         @RequestParam("hub.verify_token", required = false) token: String?,
         @RequestParam("hub.challenge", required = false) challenge: String?,
     ): ResponseEntity<String> =
-        if (mode == "subscribe" && props.verifyToken.isNotBlank() && token == props.verifyToken && challenge != null) {
+        if (mode == "subscribe" && props.verifyToken.isNotBlank() && token != null && challenge != null &&
+            java.security.MessageDigest.isEqual(token.toByteArray(), props.verifyToken.toByteArray())) {
             ResponseEntity.ok(challenge)
         } else {
             ResponseEntity.status(HttpStatus.FORBIDDEN).build()

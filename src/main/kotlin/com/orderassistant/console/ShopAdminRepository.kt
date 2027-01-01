@@ -1,5 +1,7 @@
 package com.orderassistant.console
 
+import com.orderassistant.agent.PromptText
+
 import com.orderassistant.shop.PriceBreak
 import com.orderassistant.shop.ProductOption
 import com.orderassistant.shop.Selling
@@ -218,9 +220,13 @@ class ShopAdminRepository(private val jdbc: JdbcClient) {
             UPDATE business SET name = :n, description = :d, policies = :p, country = :c, languages = :l, handoff_phone = :h
             WHERE id = :b
             """.trimIndent(),
-        ).param("n", form.name.trim()).param("d", form.description.trim().ifEmpty { null })
-            .param("p", form.policies.trim().ifEmpty { null }).param("c", form.country.trim().ifEmpty { "Ghana" })
-            .param("l", languages.toTypedArray()).param("h", form.handoffPhone.trim().ifEmpty { null })
+        ).param("n", PromptText.clean(form.name, PromptText.NAME))
+            // SEC.8: these go into the assistant's prompt, so they are capped and cleaned of control characters.
+            .param("d", PromptText.clean(form.description, PromptText.SHOP_TEXT).ifEmpty { null })
+            .param("p", PromptText.clean(form.policies, PromptText.SHOP_TEXT).ifEmpty { null })
+            .param("c", PromptText.clean(form.country, 60).ifEmpty { "Ghana" })
+            .param("l", languages.map { PromptText.clean(it, 40) }.filter(String::isNotEmpty).take(10).toTypedArray())
+            .param("h", PromptText.clean(form.handoffPhone, 30).ifEmpty { null })
             .param("b", businessId).update()
     }
 
@@ -269,7 +275,12 @@ class ShopAdminRepository(private val jdbc: JdbcClient) {
      * back on sale when that order is cancelled; adding it again brings it back.
      */
     @PreAuthorize("hasAuthority('CATALOG_EDIT') and @tenant.owns(#businessId)")
-    fun saveProduct(businessId: UUID, input0: ProductInput): UUID {
+    fun saveProduct(businessId: UUID, input00: ProductInput): UUID {
+        // SEC.8: names and aliases go into prompts and replies: capped and cleaned of control characters.
+        val input0 = input00.copy(
+            name = PromptText.clean(input00.name, PromptText.NAME),
+            aliases = input00.aliases.map { PromptText.clean(it, 60) }.filter(String::isNotEmpty).take(20),
+        )
         val mode = input0.selling?.mode ?: input0.id?.let { id ->
             jdbc.sql("SELECT selling_mode FROM product WHERE id = :id AND business_id = :b").param("id", id).param("b", businessId)
                 .query(String::class.java).optional().orElse(null)?.let(SellingMode::valueOf)

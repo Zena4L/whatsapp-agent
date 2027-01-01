@@ -13,7 +13,7 @@ fi
 if [[ -f .env ]]; then
   # Variables already set in the environment win over .env (e.g. SERVER_PORT=8091 ./scripts/run-app.sh).
   saved=$(export -p)
-  set -a; source .env; set +a
+  set +u; set -a; source .env; set +a; set -u
   eval "$saved"
 else
   echo "No .env found; using defaults and the current environment (see .env.example)." >&2

@@ -58,6 +58,15 @@ class RouterTest {
     }
 
     @Test
+    fun `a quantity the model made up is asked about again, never proposed (SEC_8)`() {
+        for (qty in listOf(0, -2, Router.MAX_QTY + 1)) {
+            val r = route(order(RequestedItem("BAG", qty = qty)))
+            assertEquals(Route.CLARIFY, r.route, "qty $qty")
+            assertEquals(Missing.Unclear, r.missing, "qty $qty")
+        }
+    }
+
+    @Test
     fun `low confidence orders are not acted on`() {
         val r = route(order(RequestedItem("DRS", options = listOf("red"), size = "M")), confidence = 0.2)
         assertEquals(Route.CLARIFY, r.route)

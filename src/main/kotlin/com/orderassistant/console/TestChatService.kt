@@ -71,7 +71,18 @@ class TestChatService(
     private val voice: VoiceNotes,
     private val shops: ShopRepository,
     private val photos: com.orderassistant.photos.CustomerPhotos,
+    private val agentProps: com.orderassistant.agent.AgentProperties,
 ) {
+    /** SEC.8: test-chat turns per seller, so one browser tab can't keep the shared models busy. */
+    private val limiter = com.orderassistant.security.RateLimiter()
+
+    /** The "give me a moment" reply when this seller sent too many test messages in the last minute, else null. */
+    private fun busy(business: Business, sellerId: UUID): TestTurnResult? {
+        if (limiter.tryAcquire("testchat:$sellerId", agentProps.testChatTurnsPerMinute, java.time.Duration.ofMinutes(1))) return null
+        val text = TenantContext.asAgent(business.id) { com.orderassistant.agent.ReplyComposer(shops.load(business)).busy().content }
+        return TestTurnResult(listOf(CapturedReply(text)), false)
+    }
+
     @Transactional(readOnly = true)
     fun history(businessId: UUID, sellerId: UUID, limit: Int = 40): List<ChatLine> =
         jdbc.sql(
@@ -91,6 +102,7 @@ class TestChatService(
 
     /** Runs one customer turn: [text] typed, or a button / list row tapped ([replyId] with its [text] title). */
     fun send(business: Business, sellerId: UUID, text: String, replyId: String? = null): TestTurnResult {
+        busy(business, sellerId)?.let { return it }
         val customer = testCustomer(business.id, sellerId)
         val waMessageId = "console-in:${UUID.randomUUID()}"
         val modality = if (replyId != null) Modality.BUTTON_REPLY else Modality.TEXT
@@ -104,6 +116,7 @@ class TestChatService(
      * reply a customer would get. The listener being down is thrown, so the page says the assistant couldn't answer.
      */
     fun sendVoice(business: Business, sellerId: UUID, audio: ByteArray, mimeType: String?): TestTurnResult {
+        busy(business, sellerId)?.let { return it }
         val customer = testCustomer(business.id, sellerId)
         val waMessageId = "console-in:${UUID.randomUUID()}"
         val logged = messages.recordInbound(business.id, customer.id, waMessageId, Modality.VOICE_NOTE.name, null, null, null)
@@ -123,6 +136,7 @@ class TestChatService(
      * product photos as a WhatsApp photo), then the turn runs with the match.
      */
     fun sendPhoto(business: Business, sellerId: UUID, image: ByteArray, caption: String?): TestTurnResult {
+        busy(business, sellerId)?.let { return it }
         val customer = testCustomer(business.id, sellerId)
         val waMessageId = "console-in:${UUID.randomUUID()}"
         val said = caption?.trim()?.take(1000)?.ifEmpty { null }
@@ -142,7 +156,7 @@ class TestChatService(
         NormalizedMessage(
             businessPhoneNumberId = business.whatsappPhoneNumberId ?: "console", waMessageId = waMessageId,
             customerUserId = customer.waUserId, customerPhone = null, customerName = customer.displayName,
-            timestamp = Instant.now(), modality = modality, text = text, replyId = replyId, rawType = "console",
+            timestamp = Instant.now(), modality = modality, text = text?.take(agentProps.maxCustomerText), replyId = replyId, rawType = "console",
         )
 
     private fun run(
@@ -154,7 +168,7 @@ class TestChatService(
         try {
             // The turn runs as the shop's agent, with an agent's permissions only, like a real WhatsApp turn.
             TenantContext.asAgent(business.id) {
-                agentRunner.getObject().runTurn(message, InboundContext(business, customer, loggedId), sender, heard, seen)
+                agentRunner.getObject().runTurn(message, InboundContext(business, customer, loggedId), sender, heard, seen, limited = false)
             }
         } finally {
             messages.markHandled(loggedId)

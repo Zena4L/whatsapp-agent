@@ -1,5 +1,14 @@
 server:
   port: ${SERVER_PORT:8081}
+  # SEC.8: behind a TLS proxy, trust its X-Forwarded-* headers so the app knows the request was https: the session
+  # cookie then gets Secure (Tomcat adds it for secure requests) and Spring Security sends HSTS.
+  forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:native}
+  servlet:
+    session:
+      timeout: 30m
+      cookie:
+        http-only: true
+        same-site: lax
 
 spring:
   application:
@@ -10,19 +19,28 @@ spring:
       max-request-size: 8MB
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5434/orderassistant}
-    username: ${POSTGRES_USER:orderassistant}
-    password: ${POSTGRES_PASSWORD:orderassistant}
+    # SEC.8: in production the app logs in as its own role (oa_runtime: owns nothing, member of oa_app and
+    # oa_platform only; scripts/db-app-role.sh). Locally it may fall back to the owner, with a warning at startup.
+    username: ${APP_DB_USER:${POSTGRES_USER:orderassistant}}
+    password: ${APP_DB_PASSWORD:${POSTGRES_PASSWORD:orderassistant}}
     hikari:
       # Phase SEC.2: app connections run as oa_app, subject to Row-Level Security (V5). Flyway runs as the owner.
       connection-init-sql: SET ROLE oa_app
+  flyway:
+    user: ${POSTGRES_USER:}                # the owner; blank means the datasource login (tests, old setups)
+    password: ${POSTGRES_PASSWORD:}
 
 app:
+  db:
+    require-least-privilege: ${APP_DB_REQUIRE_LEAST_PRIVILEGE:false}   # production: true, so logging in as the owner stops startup
   whatsapp:
     app-secret: ${WHATSAPP_APP_SECRET:}
     verify-token: ${WHATSAPP_VERIFY_TOKEN:}
     access-token: ${WHATSAPP_ACCESS_TOKEN:}
     graph-api-version: ${WHATSAPP_GRAPH_API_VERSION:}
     echo-enabled: ${WHATSAPP_ECHO_ENABLED:false}
+    platform-phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}   # the only number that may send with the access token above
+    extra-media-hosts: ${WHATSAPP_EXTRA_MEDIA_HOSTS:}          # dev-chat only (localhost); media tokens go to Meta hosts only
   webhooks:
     poll-interval: 500ms
     max-attempts: 8        # then the event is FAILED and logged at ERROR
@@ -37,10 +55,13 @@ app:
     draft-max-age: 24h
   console:
     encryption-key: ${APP_ENCRYPTION_KEY:}            # base64 of 32 bytes; encrypts sellers' WhatsApp tokens
-    manual-connect-enabled: ${CONSOLE_MANUAL_CONNECT:true}  # dev/pilot: paste a phone number id + token
+    manual-connect-enabled: ${CONSOLE_MANUAL_CONNECT:true} # pilot only: paste a phone number id + token (checked with Meta)
     meta-app-id: ${META_APP_ID:}                       # Embedded Signup; blank until we are a Tech Provider
   insights:
     stale-cart-after: 2h              # a price the customer hasn't confirmed after this is an abandoned cart (Phase I)
+  privacy:                            # SEC.8: raw WhatsApp bodies are cleared after this many days (texts and orders stay)
+    payload-days: ${PAYLOAD_RETENTION_DAYS:30}
+    purge-cron: "0 17 3 * * *"
   summary:                            # Phase I.9: the seller's daily WhatsApp summary (a template message)
     enabled: ${SUMMARY_ENABLED:false} # keep false until Meta approves the template (a human step)
     template-name: ${SUMMARY_TEMPLATE_NAME:daily_summary}
@@ -61,6 +82,7 @@ app:
     max-bytes: 5000000                # WhatsApp photos are well under this
     max-products: 8                   # product photos sent with the customer's photo (each costs context)
   dev:
+    enabled: ${DEV_ENABLED:false}        # SEC.8: the dev seed below runs only when on; the dev scripts set it
     seed-phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
     seed-catalog: ${DEV_SEED_CATALOG:}   # e.g. eval/catalog.json: fills the dev shop if it has no products
 

@@ -29,8 +29,11 @@ class SecurityConfig {
 
     @Bean fun securityContextRepository(): SecurityContextRepository = HttpSessionSecurityContextRepository()
 
+    /** SEC.8: wrong-password limits per email and per address. */
+    @Bean fun loginThrottle() = com.orderassistant.security.LoginThrottle()
+
     @Bean
-    fun securityFilterChain(http: HttpSecurity, contexts: SecurityContextRepository): SecurityFilterChain {
+    fun securityFilterChain(http: HttpSecurity, contexts: SecurityContextRepository, throttle: com.orderassistant.security.LoginThrottle): SecurityFilterChain {
         // Load the CSRF token on every request (not deferred): pages render it into forms and the htmx header.
         val csrfHandler = XorCsrfTokenRequestAttributeHandler().apply { setCsrfRequestAttributeName(null) }
         // Only a page the seller opened is remembered as where to land after logging in. Not htmx polls (Overview
@@ -45,7 +48,7 @@ class SecurityConfig {
         http
             .authorizeHttpRequests {
                 it.requestMatchers("/webhooks/**").permitAll()
-                it.requestMatchers("/", "/console/login", "/console/signup", "/console/assets/**", "/webjars/**", "/error", "/favicon.svg", "/favicon.ico").permitAll()
+                it.requestMatchers("/", "/console/login", "/console/signup", "/console/assets/**", "/site/**", "/webjars/**", "/error", "/favicon.svg", "/favicon.ico").permitAll()
                 it.requestMatchers("/console/**").hasRole("SELLER")
                 it.anyRequest().denyAll()
             }
@@ -64,12 +67,24 @@ class SecurityConfig {
                     .usernameParameter("email").defaultSuccessUrl("/console", false).permitAll()
             }
             .logout { it.logoutUrl("/console/logout").logoutSuccessUrl("/console/login?logout") }
-            .headers { h -> h.contentSecurityPolicy { it.policyDirectives(CSP) } }
+            .headers { h ->
+                h.contentSecurityPolicy { it.policyDirectives(CSP) }
+                // SEC.8: page addresses (order and customer ids) don't leak to other sites; only the microphone is used.
+                h.referrerPolicy { it.policy(org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.SAME_ORIGIN) }
+                h.permissionsPolicyHeader { it.policy(PERMISSIONS) }
+            }
+            .addFilterBefore(
+                throttle.filter("/console/login", "/console/login?error"),
+                org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter::class.java,
+            )
         return http.build()
     }
 
     private companion object {
         /** Our own CSS and scripts only; htmx needs no inline eval. */
-        const val CSP = "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self'"
+        const val CSP = "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; " +
+            "frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'"
+        /** The test chat records from the microphone; photos come from a file picker, so no camera. */
+        const val PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
     }
 }

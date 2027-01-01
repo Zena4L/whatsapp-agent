@@ -54,6 +54,7 @@ class WebhookIntegrationTest {
             registry.add("app.whatsapp.verify-token") { VERIFY }
             registry.add("app.whatsapp.access-token") { "TEST_TOKEN" }
             registry.add("app.whatsapp.graph-base-url") { graph.baseUrl }
+            registry.add("app.whatsapp.extra-media-hosts") { "127.0.0.1" }
             registry.add("app.whatsapp.graph-api-version") { "vTEST" }
             registry.add("app.whatsapp.echo-enabled") { "true" }
             registry.add("app.whatsapp.initial-backoff") { "1ms" }

@@ -46,6 +46,8 @@ data class RoutingFacts(
 object Router {
     /** Below this confidence an order is not acted on; we ask instead. */
     const val MIN_CONFIDENCE = 0.3
+    /** Largest quantity of one item in a chat order; more goes to the seller as an unclear message. */
+    const val MAX_QTY = 10_000
 
     fun route(
         intent: CustomerIntent, confidence: Double, shop: ShopContext, facts: RoutingFacts,
@@ -126,6 +128,8 @@ object Router {
         intent: CustomerIntent, shop: ShopContext, details: List<ItemDetail> = emptyList(), booking: Booking = Booking(), pickup: Boolean? = null,
     ): Missing? {
         if (intent.items.isEmpty()) return Missing.Product(0, null)
+        // SEC.8: a quantity the model made up (0, negative, absurd) is asked about again, not stored or thrown on.
+        if (intent.items.any { it.qty !in 1..MAX_QTY }) return Missing.Unclear
         intent.items.forEachIndexed { i, item ->
             val product = shop.product(item.productId) ?: return Missing.Product(i, item.mention.ifBlank { null })
             val chosen = product.chosen(item.said)
